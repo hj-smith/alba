@@ -1,0 +1,19 @@
+[package]
+name = "alba-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Alba（晨曦）L4 统一命令总线、设置、DCP 配置解析、MonetGPT 滑块标定、更新与一键反馈中枢"
+
+[package.metadata.alba]
+layer = 4
+
+[dependencies]
+alba-model.workspace = true
+alba-gpu.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

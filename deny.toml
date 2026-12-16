@@ -17,6 +17,16 @@ allow = [
     "Zlib",
     "Unicode-3.0",
     "CC0-1.0",
+    "CDLA-Permissive-2.0",
+]
+# Tauri v2 间接依赖的 5 个文件级弱著佐权（MPL-2.0）未修改上游包，与 MIT OR Apache-2.0 静态链接完全兼容；
+# 仍严格拦截所有 GPL / LGPL / AGPL。
+exceptions = [
+    { allow = ["MPL-2.0"], crate = "cssparser" },
+    { allow = ["MPL-2.0"], crate = "cssparser-macros" },
+    { allow = ["MPL-2.0"], crate = "dtoa-short" },
+    { allow = ["MPL-2.0"], crate = "selectors" },
+    { allow = ["MPL-2.0"], crate = "option-ext" },
 ]
 confidence-threshold = 0.93
 unused-allowed-license = "allow"

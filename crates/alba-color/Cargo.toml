@@ -1,0 +1,13 @@
+[package]
+name="alba-color"
+edition.workspace=true
+version.workspace=true
+license.workspace=true
+rust-version.workspace=true
+[package.metadata.alba]
+layer=1
+[dependencies]
+alba-model.workspace=true
+glam.workspace=true
+rayon.workspace=true
+moxcms.workspace=true

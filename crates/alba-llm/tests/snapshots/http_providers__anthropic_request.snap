@@ -1,0 +1,110 @@
+---
+source: tests/http_providers.rs
+assertion_line: 186
+expression: recorded.body
+---
+{
+  "max_tokens": 20480,
+  "messages": [
+    {
+      "content": [
+        {
+          "text": "这张夜景高光有点溢出，帮我修。",
+          "type": "text"
+        },
+        {
+          "source": {
+            "data": "UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==",
+            "media_type": "image/webp",
+            "type": "base64"
+          },
+          "type": "image"
+        }
+      ],
+      "role": "user"
+    },
+    {
+      "content": [
+        {
+          "signature": "sig-abc",
+          "thinking": "先看直方图和预览。",
+          "type": "thinking"
+        },
+        {
+          "text": "我先渲染一张预览。",
+          "type": "text"
+        },
+        {
+          "id": "call_1",
+          "input": {
+            "size": 1024
+          },
+          "name": "render_preview",
+          "type": "tool_use"
+        }
+      ],
+      "role": "assistant"
+    },
+    {
+      "content": [
+        {
+          "cache_control": {
+            "type": "ephemeral"
+          },
+          "content": [
+            {
+              "text": "曝光 +0.0 EV 的预览",
+              "type": "text"
+            },
+            {
+              "source": {
+                "data": "UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==",
+                "media_type": "image/webp",
+                "type": "base64"
+              },
+              "type": "image"
+            }
+          ],
+          "tool_use_id": "call_1",
+          "type": "tool_result"
+        }
+      ],
+      "role": "user"
+    }
+  ],
+  "model": "claude-opus-5-5",
+  "service_tier": "priority",
+  "system": [
+    {
+      "cache_control": {
+        "type": "ephemeral"
+      },
+      "text": "你是 Alba 暗房主创。\n\n最终回答只输出一个 JSON 对象，不要任何多余文字，必须符合下面的 JSON Schema：\n{\n  \"properties\": {\n    \"ev\": {\n      \"type\": \"number\"\n    }\n  },\n  \"type\": \"object\"\n}",
+      "type": "text"
+    }
+  ],
+  "thinking": {
+    "budget_tokens": 16384,
+    "type": "enabled"
+  },
+  "tools": [
+    {
+      "cache_control": {
+        "type": "ephemeral"
+      },
+      "description": "设置曝光（EV）",
+      "input_schema": {
+        "properties": {
+          "ev": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "ev"
+        ],
+        "type": "object"
+      },
+      "name": "set_exposure"
+    }
+  ]
+}

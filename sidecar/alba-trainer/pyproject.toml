@@ -1,0 +1,39 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "alba-trainer"
+version = "0.1.0"
+description = "Alba（晨曦）离线错峰自蒸馏与 PCVP 防塌缩验证侧车（Apache-2.0，与日常修图完全解耦）"
+requires-python = ">=3.12"
+license = { text = "Apache-2.0" }
+dependencies = [
+    "numpy>=2.0",
+    "scipy>=1.14",
+    "pillow>=11.0",
+]
+
+[project.optional-dependencies]
+onnx = [
+    "onnx>=1.17",
+    "onnxruntime>=1.20",
+]
+torch = [
+    "torch>=2.5",
+    "onnx>=1.17",
+    "onnxruntime>=1.20",
+]
+dev = [
+    "pytest>=8.3",
+]
+
+[project.scripts]
+alba-trainer = "alba_trainer.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/alba_trainer"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra -q"

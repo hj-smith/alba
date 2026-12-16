@@ -1,0 +1,19 @@
+[package]
+name = "alba-cache"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[package.metadata.alba]
+layer = 3
+
+[dependencies]
+alba-model.workspace = true
+blake3.workspace = true
+twox-hash.workspace = true
+lru.workspace = true
+image.workspace = true
+tempfile.workspace = true
+rayon.workspace = true
+fast_image_resize.workspace = true

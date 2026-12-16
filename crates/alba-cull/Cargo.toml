@@ -1,0 +1,23 @@
+[package]
+name = "alba-cull"
+description = "Alba（晨曦）L3 纯 Rust 极速离线选片、连拍聚类与同场景组内一致性校准模块（0 显存）。"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[package.metadata.alba]
+layer = 3
+
+[dependencies]
+alba-model.workspace = true
+blake3.workspace = true
+fast_image_resize.workspace = true
+kamadak-exif.workspace = true
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+zune-jpeg.workspace = true
+
+[lints]
+workspace = true

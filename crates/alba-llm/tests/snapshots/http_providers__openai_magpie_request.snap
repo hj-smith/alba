@@ -1,0 +1,107 @@
+---
+source: tests/http_providers.rs
+assertion_line: 87
+expression: "recorded[0].body"
+---
+{
+  "max_tokens": 8000,
+  "messages": [
+    {
+      "content": "你是 Alba 暗房主创。",
+      "role": "system"
+    },
+    {
+      "content": [
+        {
+          "text": "这张夜景高光有点溢出，帮我修。",
+          "type": "text"
+        },
+        {
+          "image_url": {
+            "detail": "low",
+            "url": "data:image/webp;base64,UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA=="
+          },
+          "type": "image_url"
+        }
+      ],
+      "role": "user"
+    },
+    {
+      "content": "我先渲染一张预览。",
+      "reasoning_content": "先看直方图和预览。",
+      "role": "assistant",
+      "tool_calls": [
+        {
+          "function": {
+            "arguments": "{\"size\":1024}",
+            "name": "render_preview"
+          },
+          "id": "call_1",
+          "type": "function"
+        }
+      ]
+    },
+    {
+      "content": "曝光 +0.0 EV 的预览",
+      "role": "tool",
+      "tool_call_id": "call_1"
+    },
+    {
+      "content": [
+        {
+          "text": "工具 render_preview 返回的图像（1 张）：",
+          "type": "text"
+        },
+        {
+          "image_url": {
+            "detail": "auto",
+            "url": "data:image/webp;base64,UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA=="
+          },
+          "type": "image_url"
+        }
+      ],
+      "role": "user"
+    }
+  ],
+  "model": "codex/gpt-6.3-astra",
+  "reasoning_effort": "high",
+  "response_format": {
+    "json_schema": {
+      "name": "alba_output",
+      "schema": {
+        "properties": {
+          "ev": {
+            "type": "number"
+          }
+        },
+        "type": "object"
+      },
+      "strict": false
+    },
+    "type": "json_schema"
+  },
+  "service_tier": "priority",
+  "thinking": {
+    "type": "enabled"
+  },
+  "tools": [
+    {
+      "function": {
+        "description": "设置曝光（EV）",
+        "name": "set_exposure",
+        "parameters": {
+          "properties": {
+            "ev": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "ev"
+          ],
+          "type": "object"
+        }
+      },
+      "type": "function"
+    }
+  ]
+}

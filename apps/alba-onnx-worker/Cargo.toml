@@ -1,0 +1,34 @@
+[package]
+name = "alba-onnx-worker"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT OR Apache-2.0"
+description = "Alba（晨曦）短命 GPU/CPU ONNX 批推理子进程与 Win32 Job Object 宿主管家"
+
+[package.metadata.alba]
+layer = 6
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+fast_image_resize = { version = "6", default-features = false, features = ["std"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "tiff"] }
+ndarray = "0.17"
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "ndarray", "cuda", "directml", "api-17"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
+
+[lints.clippy]
+dbg_macro = "warn"
+todo = "warn"

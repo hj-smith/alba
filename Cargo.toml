@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "xtask"]
+members = ["crates/*", "apps/alba-desktop", "apps/alba-onnx-worker", "xtask"]
 
 [workspace.package]
 version = "0.0.1"
@@ -11,18 +11,53 @@ license = "MIT OR Apache-2.0"
 [workspace.dependencies]
 # 本仓库自己的 crate（按层引用，见 AGENTS.md 与 `cargo xtask layers`）
 alba-model = { path = "crates/alba-model" }
+alba-raw = { path = "crates/alba-raw" }
+alba-color = { path = "crates/alba-color" }
+alba-pipeline = { path = "crates/alba-pipeline" }
 alba-gpu = { path = "crates/alba-gpu" }
+alba-cache = { path = "crates/alba-cache" }
+alba-cull = { path = "crates/alba-cull" }
+alba-taste = { path = "crates/alba-taste" }
+alba-export = { path = "crates/alba-export" }
+alba-hostshare = { path = "crates/alba-hostshare" }
+alba-llm = { path = "crates/alba-llm" }
+alba-app = { path = "crates/alba-app" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 anyhow = "1"
 blake3 = "1"
-insta = "1.49"
+insta = { version = "1.49", features = ["json"] }
 naga = { version = "31", features = ["wgsl-in", "hlsl-out"] }
 wgpu = { version = "31", default-features = false, features = ["std", "dx12", "wgsl", "vulkan"] }
 bytemuck = { version = "1", features = ["derive"] }
 pollster = "0.4"
+moxcms = "=0.9.3"
+glam = "0.30"
+rayon = "1.10"
+zune-jpeg = "0.4"
+fast_image_resize = { version = "5.5", default-features = false }
+kamadak-exif = "0.6"
+faer = { version = "0.22", default-features = false, features = ["std"] }
+half = "2"
+flashraw = "=0.7.0"
+memmap2 = "0.9"
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "tiff", "webp"] }
+tempfile = { version = "3", default-features = false }
+lru = "0.16"
+twox-hash = { version = "2", default-features = false, features = ["xxhash3_64"] }
+little_exif = "0.6.23"
+webp-lossy = "0.2"
+sha2 = "0.10"
+windows-sys = { version = "0.61", features = ["Win32_System_Threading"] }
+async-trait = "0.1"
+base64 = "0.22"
+futures = "0.3"
+tokio = { version = "1.48", features = ["rt-multi-thread", "macros", "process", "time", "sync", "fs", "io-util"] }
+tokio-util = "0.7"
+reqwest = { version = "0.13", default-features = false, features = ["json", "stream", "rustls", "http2", "charset"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 
 [workspace.lints.clippy]
 dbg_macro = "warn"

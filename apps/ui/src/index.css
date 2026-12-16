@@ -1,0 +1,87 @@
+@import "tailwindcss";
+
+:root,
+[data-theme="night"] {
+  --alba-canvas: #18181a;
+  --alba-panel: #222225;
+  --alba-panel-glass: rgba(34, 34, 37, 0.88);
+  --alba-surface: #2a2a2e;
+  --alba-surface-hover: #323237;
+  --alba-border: rgba(255, 255, 255, 0.08);
+  --alba-border-strong: rgba(255, 255, 255, 0.16);
+  --alba-text: #ececef;
+  --alba-muted: #9898a0;
+  --alba-subtle: #66666e;
+  --alba-accent: #e2b478;
+  --alba-accent-fg: #18181a;
+  --alba-accent-soft: rgba(226, 180, 120, 0.15);
+  --alba-danger: #e05a4f;
+  --alba-info: #4a8fe7;
+  --alba-ok: #58b87a;
+}
+
+/* ISO 3664 日间 50% 中性灯箱灰：严禁偏暖纸黄或偏蓝，保证白天校色零色偏 */
+[data-theme="day"] {
+  --alba-canvas: #c8c8cc;
+  --alba-panel: #dfdfe3;
+  --alba-panel-glass: rgba(226, 226, 230, 0.9);
+  --alba-surface: #e9e9ed;
+  --alba-surface-hover: #dcdce2;
+  --alba-border: rgba(0, 0, 0, 0.1);
+  --alba-border-strong: rgba(0, 0, 0, 0.2);
+  --alba-text: #1c1c1e;
+  --alba-muted: #57575e;
+  --alba-subtle: #787880;
+  --alba-accent: #b8762c;
+  --alba-accent-fg: #ffffff;
+  --alba-accent-soft: rgba(184, 118, 44, 0.15);
+  --alba-danger: #c63f35;
+  --alba-info: #2d6ec4;
+  --alba-ok: #2e8a52;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: var(--alba-canvas);
+  color: var(--alba-text);
+  font-family:
+    "Inter", "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", system-ui, -apple-system,
+    sans-serif;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.alba-glass {
+  background: var(--alba-panel-glass);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+/* 极细克制暗房滚动条 */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--alba-border-strong);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--alba-subtle);
+}

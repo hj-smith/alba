@@ -1,0 +1,18 @@
+[package]
+name = "alba-hostshare"
+description = "Alba（晨曦）L3 可选主机资源与 GPU 租约礼让插件（配置默认全空关闭，跨机零侵入）。"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[package.metadata.alba]
+layer = 3
+
+[dependencies]
+alba-model.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

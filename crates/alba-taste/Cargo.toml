@@ -1,0 +1,21 @@
+[package]
+name = "alba-taste"
+description = "Alba（晨曦）L3 纯 Rust 毫秒级四层品味进化内核、OkLab Match Look 与双系统 OOD 路由器。"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[package.metadata.alba]
+layer = 3
+
+[dependencies]
+alba-model.workspace = true
+faer.workspace = true
+half.workspace = true
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true
