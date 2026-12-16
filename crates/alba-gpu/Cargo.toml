@@ -1,0 +1,20 @@
+[package]
+name = "alba-gpu"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Alba（晨曦）L3 统一 GPU 上下文、掉卡自恢复、三级显存预算池与 WGSL 计算调度"
+
+[package.metadata.alba]
+layer = 3
+
+[dependencies]
+alba-model.workspace = true
+wgpu.workspace = true
+bytemuck.workspace = true
+pollster.workspace = true
+serde.workspace = true
+
+[lints]
+workspace = true

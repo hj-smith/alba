@@ -1,8 +1,9 @@
-//! WGSL 静态校验：naga 解析 + 全量验证。DX12（HLSL/DXC）编译验证在 alba-gpu 落地后接入。
+//! WGSL 静态校验：naga 解析 + 全量验证 + DX12 HLSL（SM 5.1）转译验证。
 
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, bail};
+use naga::back::hlsl;
 use naga::valid::{Capabilities, ValidationFlags, Validator};
 
 const SKIP_DIRS: &[&str] = &["target", ".git", "node_modules", ".venv", "dist"];
@@ -30,10 +31,23 @@ pub fn run(root: &Path) -> Result<String> {
                 continue;
             }
         };
-        if let Err(err) =
-            Validator::new(ValidationFlags::all(), Capabilities::all()).validate(&module)
-        {
-            errors.push(err.emit_to_string_with_path(&source, &shown));
+        let info =
+            match Validator::new(ValidationFlags::all(), Capabilities::all()).validate(&module) {
+                Ok(info) => info,
+                Err(err) => {
+                    errors.push(err.emit_to_string_with_path(&source, &shown));
+                    continue;
+                }
+            };
+        let mut hlsl_out = String::new();
+        let options = hlsl::Options {
+            shader_model: hlsl::ShaderModel::V5_1,
+            ..Default::default()
+        };
+        let pipeline_options = hlsl::PipelineOptions::default();
+        let mut writer = hlsl::Writer::new(&mut hlsl_out, &options, &pipeline_options);
+        if let Err(err) = writer.write(&module, &info, None) {
+            errors.push(format!("{shown}: DX12 HLSL 转译失败：{err}"));
         }
     }
     if !errors.is_empty() {
@@ -44,7 +58,10 @@ pub fn run(root: &Path) -> Result<String> {
             errors.join("\n")
         );
     }
-    Ok(format!("{} 个 .wgsl 全部通过 naga 解析与验证", files.len()))
+    Ok(format!(
+        "{} 个 .wgsl 全部通过 naga 验证与 DX12 HLSL 静态编译",
+        files.len()
+    ))
 }
 
 fn collect_wgsl(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
