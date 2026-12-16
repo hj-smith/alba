@@ -1,0 +1,22 @@
+[package]
+name = "alba-model"
+description = "Alba（晨曦）L0 契约层：配方、标识、色彩域、RAW 元数据与核心 Trait。只依赖 serde/serde_json/thiserror/blake3。"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[package.metadata.alba]
+layer = 0
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+blake3.workspace = true
+
+[dev-dependencies]
+insta.workspace = true
+
+[lints]
+workspace = true

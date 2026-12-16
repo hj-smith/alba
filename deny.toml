@@ -1,0 +1,45 @@
+# cargo-deny 门禁：Alba 以 MIT OR Apache-2.0 发布，依赖只许宽松许可。
+# 用法：cargo deny check licenses   （完整：cargo deny check）
+
+[graph]
+all-features = true
+
+[licenses]
+# 白名单之外的许可一律拒绝：GPL / LGPL / AGPL / MPL 传染性许可都不在其中。
+allow = [
+    "MIT",
+    "MIT-0",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "CC0-1.0",
+]
+confidence-threshold = 0.93
+unused-allowed-license = "allow"
+
+[licenses.private]
+# 仓库内 publish = false 的 crate（xtask 等）不查
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+# 点名拦截：AGPL / LGPL 的 RAW 解码与对比库（见架构定稿 1.2）
+deny = [
+    { crate = "rawler", reason = "LGPL-2.1，不能进 MIT/Apache 的 Alba" },
+    { crate = "dssim-core", reason = "AGPL-3.0" },
+]
+
+[sources]
+unknown-registry = "deny"
+# git 依赖必须锁 rev；新增上游时在 allow-git 里登记
+unknown-git = "warn"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+
+[advisories]
+ignore = []

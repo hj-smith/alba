@@ -1,0 +1,119 @@
+---
+source: crates/alba-model/tests/recipe_compat.rs
+expression: recipe.to_json().unwrap()
+---
+{
+  "schema_version": 1,
+  "recipe_id": "r-0001",
+  "asset_id": "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85",
+  "parent_recipe_id": null,
+  "label": "",
+  "global": {
+    "temperature_k": null,
+    "tint": null,
+    "exposure_ev": 0.0,
+    "contrast": 0.0,
+    "highlights": 0.0,
+    "shadows": 0.0,
+    "whites": 0.0,
+    "blacks": 0.0,
+    "texture": 0.0,
+    "clarity": 0.0,
+    "dehaze": 0.0,
+    "vibrance": 0.0,
+    "saturation": 0.0,
+    "highlight_reconstruction": true,
+    "lens_correction": true,
+    "tone_curve": {
+      "luma": [],
+      "red": [],
+      "green": [],
+      "blue": []
+    },
+    "hsl": [
+      {
+        "hue_shift_deg": 0.0,
+        "chroma": 0.0,
+        "lightness": 0.0
+      },
+      {
+        "hue_shift_deg": 0.0,
+        "chroma": 0.0,
+        "lightness": 0.0
+      },
+      {
+        "hue_shift_deg": 0.0,
+        "chroma": 0.0,
+        "lightness": 0.0
+      },
+      {
+        "hue_shift_deg": 0.0,
+        "chroma": 0.0,
+        "lightness": 0.0
+      },
+      {
+        "hue_shift_deg": 0.0,
+        "chroma": 0.0,
+        "lightness": 0.0
+      },
+      {
+        "hue_shift_deg": 0.0,
+        "chroma": 0.0,
+        "lightness": 0.0
+      },
+      {
+        "hue_shift_deg": 0.0,
+        "chroma": 0.0,
+        "lightness": 0.0
+      },
+      {
+        "hue_shift_deg": 0.0,
+        "chroma": 0.0,
+        "lightness": 0.0
+      }
+    ],
+    "color_grading": {
+      "shadows": {
+        "hue_deg": 0.0,
+        "chroma": 0.0,
+        "luminance": 0.0
+      },
+      "midtones": {
+        "hue_deg": 0.0,
+        "chroma": 0.0,
+        "luminance": 0.0
+      },
+      "highlights": {
+        "hue_deg": 0.0,
+        "chroma": 0.0,
+        "luminance": 0.0
+      },
+      "global": {
+        "hue_deg": 0.0,
+        "chroma": 0.0,
+        "luminance": 0.0
+      },
+      "balance": 0.0,
+      "blending": 50.0
+    },
+    "tone_mapper": "agx",
+    "crop": {
+      "left": 0.0,
+      "top": 0.0,
+      "right": 1.0,
+      "bottom": 1.0,
+      "angle_deg": 0.0
+    }
+  },
+  "filters": [],
+  "regions": [],
+  "luts": [],
+  "provenance": {
+    "author": "human",
+    "tool": "",
+    "model": null,
+    "preset_ref": null,
+    "note": "",
+    "created_at_ms": 0
+  }
+}

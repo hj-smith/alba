@@ -1,0 +1,75 @@
+# 构建产物
+/target
+**/*.rs.bk
+*.pdb
+
+# insta 未接受的快照
+*.snap.new
+*.pending-snap
+
+# 本机运行态（SQLite WAL、缓存）
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+/cache/
+/.alba-cache/
+
+# 前端
+node_modules/
+/apps/ui/dist/
+
+# Python 侧车
+.venv/
+__pycache__/
+*.pyc
+
+# 商业预设、RAW 原片与参考图一律不进仓库（只在本机按路径和 sha256 引用）
+/preset-library/
+/samples/
+*.nef
+*.NEF
+*.dng
+*.DNG
+*.cr2
+*.CR2
+*.cr3
+*.CR3
+*.arw
+*.ARW
+*.raf
+*.RAF
+*.orf
+*.ORF
+*.rw2
+*.RW2
+*.xmp
+*.XMP
+*.cube
+*.CUBE
+*.dcp
+*.DCP
+
+# 编辑器与系统
+.idea/
+.vscode/
+*.swp
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# 团队内部的进度与沟通文件（留在本机，不进开源仓库）
+/现况.md
+/用户要求.md
+/项目基线.md
+/交回/
+/提问_*
+/docs/ARCHITECTURE.md
+/docs/DEV_ROADMAP_AND_CARDS.md
+/docs/Alba_*.md
+/docs/P0-*.md
+/docs/P1-*.md
+/docs/P2-*.md
+/docs/P3-*.md

@@ -1,0 +1,246 @@
+{
+  "schema_version": 2,
+  "recipe_id": "r-0002",
+  "asset_id": "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85",
+  "parent_recipe_id": "r-0001",
+  "label": "暖调夜景 · 第二支",
+  "global": {
+    "temperature_k": 5600.0,
+    "tint": 4.0,
+    "exposure_ev": 0.35,
+    "contrast": 0.0,
+    "highlights": -42.5,
+    "shadows": 20.0,
+    "whites": 0.0,
+    "blacks": 0.0,
+    "texture": 0.0,
+    "clarity": 0.0,
+    "dehaze": 0.0,
+    "vibrance": 0.0,
+    "saturation": 0.0,
+    "highlight_reconstruction": true,
+    "lens_correction": true,
+    "tone_curve": {
+      "luma": [
+        [
+          0.0,
+          0.02
+        ],
+        [
+          0.5,
+          0.55
+        ],
+        [
+          1.0,
+          1.0
+        ]
+      ],
+      "red": [],
+      "green": [],
+      "blue": [],
+      "mode": "parametric"
+    },
+    "hsl": [
+      {
+        "hue_shift_deg": 0.0,
+        "chroma": 0.0,
+        "lightness": 0.0
+      },
+      {
+        "hue_shift_deg": 0.0,
+        "chroma": 0.0,
+        "lightness": 0.0
+      },
+      {
+        "hue_shift_deg": 0.0,
+        "chroma": 0.0,
+        "lightness": 0.0
+      },
+      {
+        "hue_shift_deg": 0.0,
+        "chroma": -18.0,
+        "lightness": 0.0,
+        "smoothness": 0.6
+      },
+      {
+        "hue_shift_deg": 0.0,
+        "chroma": 0.0,
+        "lightness": 0.0
+      },
+      {
+        "hue_shift_deg": 0.0,
+        "chroma": 0.0,
+        "lightness": 0.0
+      },
+      {
+        "hue_shift_deg": 0.0,
+        "chroma": 0.0,
+        "lightness": 0.0
+      },
+      {
+        "hue_shift_deg": 0.0,
+        "chroma": 0.0,
+        "lightness": 0.0
+      }
+    ],
+    "color_grading": {
+      "shadows": {
+        "hue_deg": 215.0,
+        "chroma": 12.0,
+        "luminance": 0.0
+      },
+      "midtones": {
+        "hue_deg": 0.0,
+        "chroma": 0.0,
+        "luminance": 0.0
+      },
+      "highlights": {
+        "hue_deg": 0.0,
+        "chroma": 0.0,
+        "luminance": 0.0
+      },
+      "global": {
+        "hue_deg": 0.0,
+        "chroma": 0.0,
+        "luminance": 0.0
+      },
+      "balance": 0.0,
+      "blending": 50.0,
+      "film_density": 0.25
+    },
+    "tone_mapper": "agx_punchy",
+    "crop": {
+      "left": 0.05,
+      "top": 0.0,
+      "right": 0.95,
+      "bottom": 1.0,
+      "angle_deg": 1.25,
+      "aspect": "3:2"
+    },
+    "grain": {
+      "amount": 12.5,
+      "size": 25.0
+    }
+  },
+  "filters": [
+    {
+      "id": "sky",
+      "enabled": true,
+      "shape": {
+        "kind": "radial",
+        "center": [
+          0.4,
+          0.6
+        ],
+        "radius": [
+          0.2,
+          0.3
+        ],
+        "angle_deg": 15.0,
+        "feather": 0.7,
+        "invert": true,
+        "falloff_curve": "smoothstep"
+      },
+      "strength": 1.0,
+      "adjust": {
+        "exposure_ev": -0.7,
+        "contrast": 0.0,
+        "highlights": 0.0,
+        "shadows": 0.0,
+        "temperature": 0.0,
+        "tint": 0.0,
+        "saturation": 0.0,
+        "clarity": 0.0,
+        "dehaze": 0.0
+      },
+      "blend_mode": "soft_light"
+    },
+    {
+      "id": "lum",
+      "enabled": true,
+      "shape": {
+        "kind": "luminosity_range",
+        "range": [
+          0.2,
+          0.8
+        ],
+        "smooth": 3
+      },
+      "strength": 0.5,
+      "adjust": {
+        "exposure_ev": 0.25,
+        "contrast": 0.0,
+        "highlights": 0.0,
+        "shadows": 0.0,
+        "temperature": 0.0,
+        "tint": 0.0,
+        "saturation": 0.0,
+        "clarity": 0.0,
+        "dehaze": 0.0
+      }
+    }
+  ],
+  "regions": [
+    {
+      "id": "subject",
+      "enabled": true,
+      "selector": {
+        "label": "subject",
+        "model": "birefnet-lite",
+        "threshold": 0.5,
+        "refine_radius_px": 8.0,
+        "invert": false,
+        "prompt": "远山"
+      },
+      "strength": 1.0,
+      "adjust": {
+        "exposure_ev": 0.0,
+        "contrast": 0.0,
+        "highlights": 0.0,
+        "shadows": 15.0,
+        "temperature": 0.0,
+        "tint": 0.0,
+        "saturation": 0.0,
+        "clarity": 0.0,
+        "dehaze": 0.0
+      },
+      "edge_aware": {
+        "method": "guided",
+        "eps": 0.001
+      }
+    }
+  ],
+  "luts": [
+    {
+      "id": "film",
+      "enabled": true,
+      "kind": "neural_clut_v3",
+      "source": "sha256:00ff",
+      "input_domain": "aces_ap1",
+      "size": 33,
+      "strength": 0.4,
+      "tetrahedral": true
+    }
+  ],
+  "provenance": {
+    "author": "ai_system3",
+    "tool": "alba 0.9.0",
+    "model": "taste-net-2",
+    "preset_ref": "sha256:abcd",
+    "note": "夜景加暖",
+    "created_at_ms": 1797465600000,
+    "cost_tokens": 1834
+  },
+  "history_ops": [
+    {
+      "op": "set",
+      "path": "global.exposure_ev",
+      "value": 0.35,
+      "op_version": 2
+    }
+  ],
+  "ai_session": {
+    "router": "system2",
+    "confidence": 0.62
+  }
+}
