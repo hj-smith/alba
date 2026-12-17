@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Command, Search } from "lucide-react";
+import { useAccessibleModal } from "../lib/useAccessibleModal";
 
 export interface PaletteCommand {
   id: string;
@@ -23,6 +24,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const dialogRef = useAccessibleModal<HTMLDivElement>(open, onClose);
 
   useEffect(() => {
     if (open) {
@@ -63,14 +65,18 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 pt-20"
+      className="alba-modal-backdrop fixed inset-0 z-50 flex items-start justify-center pt-20"
       onClick={onClose}
     >
       <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label="快捷命令搜索"
+        tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={handleKeyDown}
-        className="w-full max-w-lg overflow-hidden rounded-xl border shadow-2xl alba-glass"
-        style={{ borderColor: "var(--alba-border-strong)" }}
+        className="alba-modal-surface w-full max-w-lg overflow-hidden rounded-2xl outline-none"
       >
         <div
           className="flex items-center gap-2 border-b px-3.5 py-2.5"
@@ -85,7 +91,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               setQuery(e.target.value);
               setSelectedIndex(0);
             }}
-            placeholder="输入命令、视图、色温或 AI 动作… (↑↓ 选择 · Enter 执行)"
+            placeholder="搜索功能、视图切换、色温或 AI 助手… (↑↓ 选择 · Enter 执行)"
             className="flex-1 bg-transparent text-[12px] outline-none"
             style={{ color: "var(--alba-text)" }}
           />

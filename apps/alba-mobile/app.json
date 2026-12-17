@@ -1,0 +1,73 @@
+{
+  "expo": {
+    "name": "Alba 晨曦",
+    "slug": "alba-mobile",
+    "scheme": "alba",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "backgroundColor": "#18181a",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#18181a"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.hjsmith.alba",
+      "buildNumber": "1",
+      "entitlements": {
+        "com.apple.security.application-groups": [
+          "group.com.hjsmith.alba"
+        ]
+      },
+      "infoPlist": {
+        "NSCameraUsageDescription": "拍下现场的光线和构图作为参考图，发送到你电脑上的 Alba 时需要使用相机。",
+        "NSPhotoLibraryUsageDescription": "从相册挑选灵感参考图，发送到你电脑上的 Alba 时需要使用相册。",
+        "NSLocalNetworkUsageDescription": "连接你自己电脑上的 Alba（同一 Wi-Fi 或远程私人网络）时，需要访问本地网络。",
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSAppTransportSecurity": {
+          "NSAllowsLocalNetworking": true
+        }
+      }
+    },
+    "android": {
+      "package": "com.hjsmith.alba",
+      "adaptiveIcon": {
+        "backgroundColor": "#18181a",
+        "foregroundImage": "./assets/adaptive-icon.png"
+      },
+      "permissions": [
+        "CAMERA",
+        "READ_MEDIA_IMAGES"
+      ],
+      "predictiveBackGestureEnabled": false
+    },
+    "plugins": [
+      "expo-router",
+      "expo-sqlite",
+      "expo-secure-store",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "从相册挑选参考图，发送到你电脑上的 Alba。",
+          "cameraPermission": "拍摄参考照片并记下你的想法。"
+        }
+      ],
+      [
+        "./plugins/withAlbaShareReceiver",
+        {
+          "appGroupIdentifier": "group.com.hjsmith.alba",
+          "shareUrlScheme": "alba",
+          "maxSharedImages": 20
+        }
+      ]
+    ],
+    "extra": {
+      "appGroupIdentifier": "group.com.hjsmith.alba",
+      "protocolVersion": "0.1",
+      "repositoryUrl": "https://github.com/hj-smith/alba"
+    }
+  }
+}

@@ -7,7 +7,7 @@ use flashraw::{
     ColorMatrix, DecodeOptions, FlashRaw, OutputFormat, PreviewEncoding, PreviewInfo, RawFormat,
     low_level::core::image::PixelData,
 };
-use memmap2::Mmap;
+mod ranges;
 pub use opcode::*;
 use rayon::prelude::*;
 use serde_json::json;
@@ -18,10 +18,35 @@ use std::{fs::File, path::Path};
 pub struct FlashRawDecoder;
 
 fn open<T>(path: &Path, f: impl FnOnce(&FlashRaw<'_>) -> Result<T>) -> Result<T> {
-    let file = File::open(path).map_err(|e| AlbaError::io(path, e))?;
-    // SAFETY: Alba 原片只读契约要求本次借用期间源文件保持不变，映射不逃逸。
-    let map = unsafe { Mmap::map(&file) }.map_err(|e| AlbaError::io(path, e))?;
-    let raw = FlashRaw::open(&map[..]).map_err(decode_error)?;
+    let bytes = std::fs::read(path).map_err(|e| AlbaError::io(path, e))?;
+    if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("nef"))
+    {
+        use flashraw::low_level::core::tiff::{Tiff, tags};
+        // 某些 Nikon 压缩解码器在短读时会补零，先核对 TIFF 声明的载荷边界。
+        let tiff =
+            Tiff::parse(&bytes).map_err(|e| AlbaError::Decode(format!("NEF 目录解码失败：{e}")))?;
+        for ifd in tiff.all_ifds() {
+            if let (Some(offsets), Some(counts)) = (
+                ifd.get(tags::STRIP_OFFSETS),
+                ifd.get(tags::STRIP_BYTE_COUNTS),
+            ) {
+                let (offsets, counts) = (offsets.u32s(), counts.u32s());
+                if offsets.len() != counts.len()
+                    || offsets
+                        .iter()
+                        .zip(counts)
+                        .any(|(&start, n)| u64::from(start) + u64::from(n) > bytes.len() as u64)
+                {
+                    return Err(AlbaError::Decode(
+                        "NEF 文件已截断，像素条带超出文件长度".into(),
+                    ));
+                }
+            }
+        }
+    }
+    let raw = FlashRaw::open(bytes).map_err(decode_error)?;
     f(&raw)
 }
 fn decode_error(e: flashraw::Error) -> AlbaError {
@@ -101,6 +126,40 @@ fn describe(raw: &FlashRaw<'_>) -> Result<RawInfo> {
         "default_crop_xywh".into(),
         json!([c.x, c.y, c.width, c.height]),
     );
+    if let Ok(tiff) = flashraw::low_level::core::tiff::Tiff::parse(raw.bytes()) {
+        let tag = |id| {
+            tiff.find_entry(id)
+                .map(|e| e.string().trim_matches(['\0', ' ']).to_owned())
+                .filter(|s| !s.is_empty())
+        };
+        if let Some(model) = tag(42036) {
+            info.lens = Some(model);
+        }
+        if let Some(dt) = tag(36867) {
+            info.capture_time = Some(dt);
+        }
+        if let Some(offset) = tag(36881) {
+            info.extra
+                .insert("offset_time_original".into(), json!(offset));
+        }
+        if let Some(time) = &mut info.capture_time
+            && time.len() >= 19
+            && !time.contains('.')
+            && let Some(digits) = tag(37521)
+            && digits.bytes().all(|b| b.is_ascii_digit())
+        {
+            time.insert_str(19, &format!(".{digits}"));
+        }
+    }
+    if let Some(dng) = &m.dng {
+        if let Some(ev) = dng.baseline_exposure {
+            info.extra.insert("baseline_exposure_ev".into(), json!(ev));
+        }
+        if let Some(ev) = dng.profile.baseline_exposure_offset {
+            info.extra
+                .insert("dcp_baseline_exposure_ev".into(), json!(ev));
+        }
+    }
     if let Some(p) = jpeg(raw) {
         info.extra.insert("preview_offset".into(), json!(p.offset));
         info.extra.insert("preview_length".into(), json!(p.length));
@@ -184,7 +243,7 @@ fn peak(data: &[u16], bits: u8) -> Option<u16> {
 impl FlashRawDecoder {
     /// 提取未经改写的 51022 标签，供 alba_color::geometry::parse 等字节接口使用。
     pub fn opcode_list3_bytes(&self, path: &Path) -> Result<Option<Vec<u8>>> {
-        open(path, |raw| {
+        ranges::inspect(path, |raw, _| {
             Ok(raw
                 .frame_info()
                 .opcodes
@@ -197,13 +256,13 @@ impl FlashRawDecoder {
 
     /// 取最大内嵌 JPEG，不启动 CFA 解码。
     pub fn extract_preview(&self, path: &Path) -> Result<Option<EmbeddedPreview>> {
-        open(path, |raw| {
+        ranges::inspect(path, |raw, file| {
             jpeg(raw)
                 .map(|p| {
                     Ok(EmbeddedPreview {
                         width: p.width,
                         height: p.height,
-                        jpeg: raw.preview_bytes(p).map_err(decode_error)?.to_vec(),
+                        jpeg: ranges::preview(file, path, p)?,
                     })
                 })
                 .transpose()
@@ -215,7 +274,7 @@ impl RawDecoder for FlashRawDecoder {
         "flashraw 0.7.0"
     }
     fn probe(&self, path: &Path) -> Result<RawInfo> {
-        open(path, describe)
+        ranges::inspect(path, |raw, _| describe(raw))
     }
     fn embedded_preview(&self, path: &Path) -> Result<Option<EmbeddedPreview>> {
         self.extract_preview(path)
@@ -229,6 +288,13 @@ impl RawDecoder for FlashRawDecoder {
             let PixelData::U16(data) = image.data else {
                 return Err(AlbaError::Unsupported("RAW 像素非 u16".into()));
             };
+            if data.len() != info.width as usize * info.height as usize
+                || data.iter().all(|&v| v == 0)
+            {
+                return Err(AlbaError::Decode(
+                    "RAW 像素数据不完整或全零，文件可能已截断".into(),
+                ));
+            }
             let p = peak(&data, info.bits_per_sample);
             let m = raw.metadata();
             if let Some(v) = p

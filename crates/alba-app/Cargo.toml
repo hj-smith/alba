@@ -4,16 +4,44 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Alba（晨曦）L4 统一命令总线、设置、DCP 配置解析、MonetGPT 滑块标定、更新与一键反馈中枢"
+description = "Alba（晨曦）L4 统一应用引擎、命令总线、DCP 配置解析、MonetGPT 滑块标定、云端大模型暗房工具执行器、更新与一键反馈中枢"
 
 [package.metadata.alba]
 layer = 4
 
 [dependencies]
 alba-model.workspace = true
+alba-raw.workspace = true
+alba-color.workspace = true
+alba-pipeline.workspace = true
+alba-postproc.workspace = true
+alba-ai-ops.workspace = true
+alba-hypercompose.workspace = true
+alba-masterlab.workspace = true
 alba-gpu.workspace = true
+alba-cache.workspace = true
+alba-catalog.workspace = true
+alba-cull.workspace = true
+alba-merge.workspace = true
+alba-pro-export.workspace = true
+alba-taste.workspace = true
+alba-export.workspace = true
+alba-hostshare.workspace = true
+alba-llm.workspace = true
+alba-sync.workspace = true
+lru.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+glam.workspace = true
+rayon.workspace = true
+image.workspace = true
+base64.workspace = true
+async-trait.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tempfile.workspace = true
+blake3.workspace = true
+uuid.workspace = true
 
 [lints]
 workspace = true

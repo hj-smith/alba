@@ -1,0 +1,35 @@
+[package]
+name = "alba-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Alba（晨曦）L5 纯无头命令行工具（选片、显影、标定、Match Look、导出、全源大模型单图与后台批托管）"
+
+[package.metadata.alba]
+layer = 5
+
+[[bin]]
+name = "alba"
+path = "src/main.rs"
+
+[dependencies]
+alba-model.workspace = true
+alba-raw.workspace = true
+alba-catalog.workspace = true
+alba-export.workspace = true
+alba-llm.workspace = true
+alba-sync.workspace = true
+alba-app.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+
+[dev-dependencies]
+reqwest.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

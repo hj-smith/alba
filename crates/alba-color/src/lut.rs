@@ -200,3 +200,75 @@ impl Cube {
         v + m.inverse() * (mapped - input) * strength.min(1.)
     }
 }
+
+/// 与画布 buildProceduralLut3D 同序、同一 RGBA8 量化的 17³ sRGB 内置表。
+/// none 表示关闭 LUT，未知 ID 交由外部资源解析器处理。
+pub fn builtin_lut(id: &str) -> Option<Cube> {
+    use std::f64::consts::PI;
+    if !matches!(
+        id,
+        "kodak-2383" | "classic-chrome" | "alpine-dawn" | "velvia-deep" | "leica-mono"
+    ) {
+        return None;
+    }
+    let mut table = Cube::identity(17);
+    for node in &mut table.values {
+        let [r, g, b] = node.to_array().map(f64::from);
+        let y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        let mapped = match id {
+            "kodak-2383" => {
+                let film = |x: f64| x + 0.07 * (x * PI * 2. - PI).sin();
+                [
+                    film(r) * 1.04 + 0.02 * y,
+                    film(g) + 0.005,
+                    film(b) * 0.93 + 0.045 * (1. - y),
+                ]
+            }
+            "classic-chrome" => [
+                y + (r - y) * 0.78 + 0.015 * y,
+                y + (g - y) * 0.78 + 0.012 * (1. - y),
+                y + (b - y) * 0.78 * 0.95 + 0.02 * (1. - y),
+            ]
+            .map(|x| (x.clamp(0., 1.) - 0.5) * 1.12 + 0.5),
+            "alpine-dawn" => [
+                r + 0.06 * y.powf(1.4),
+                g + 0.025 * y.powf(1.2) + 0.012 * (1. - y),
+                b - 0.02 * y + 0.055 * (1. - y).powf(1.5),
+            ],
+            "velvia-deep" => [y + (r - y) * 1.24, y + (g - y) * 1.22, y + (b - y) * 1.28],
+            "leica-mono" => {
+                let mono = (0.28 * r + 0.58 * g + 0.14 * b).clamp(0., 1.);
+                let tone = ((mono - 0.5) * 1.26 + 0.5).clamp(0., 1.);
+                [tone, tone, tone * 1.01]
+            }
+            _ => unreachable!(),
+        };
+        *node = Vec3::from_array(mapped.map(|x| (x.clamp(0., 1.) * 255.).round() as f32 / 255.));
+    }
+    Some(table)
+}
+
+#[test]
+fn builtin_lut_canvas_bytes() {
+    // 对 syntheticAssets.ts 实际生成的每个 RGB8 节点按 R 最快顺序计算 FNV-1a。
+    for (id, expected) in [
+        ("kodak-2383", 3823227503),
+        ("classic-chrome", 1222883771),
+        ("alpine-dawn", 54856879),
+        ("velvia-deep", 2026639887),
+        ("leica-mono", 2716455398),
+    ] {
+        let cube = builtin_lut(id).unwrap();
+        assert_eq!(cube.size, 17);
+        let hash = cube
+            .values
+            .iter()
+            .flat_map(|v| v.to_array())
+            .fold(2166136261u32, |a, x| {
+                (a ^ (x * 255.).round() as u32).wrapping_mul(16777619)
+            });
+        assert_eq!(hash, expected, "{id}");
+    }
+    assert!(builtin_lut("unknown").is_none());
+    assert!(builtin_lut("none").is_none());
+}

@@ -4,9 +4,9 @@
   "version": "0.1.0",
   "identifier": "app.alba.darkroom",
   "build": {
-    "beforeDevCommand": "pnpm --dir ../ui dev",
+    "beforeDevCommand": "pnpm --dir ui dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "pnpm --dir ../ui build",
+    "beforeBuildCommand": "pnpm --dir ui build",
     "frontendDist": "../ui/dist"
   },
   "app": {
@@ -14,13 +14,15 @@
     "windows": [
       {
         "label": "main",
-        "title": "Alba 晨曦 · 静室暗房",
+        "title": "Alba 晨曦",
         "width": 1440,
         "height": 900,
         "minWidth": 1024,
         "minHeight": 680,
         "resizable": true,
-        "transparent": true,
+        "transparent": false,
+        "dragDropEnabled": true,
+        "theme": "Dark",
         "backgroundColor": "#18181A",
         "decorations": true
       }
@@ -35,10 +37,14 @@
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
+      "icons/128x128@2x.png",
       "icons/icon.ico",
       "icons/icon.png"
     ],
-    "createUpdaterArtifacts": true
+    "resources": {
+      "../../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md"
+    },
+    "createUpdaterArtifacts": false
   },
   "plugins": {
     "updater": {

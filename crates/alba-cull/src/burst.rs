@@ -1,5 +1,5 @@
 //! 极速连拍分组：时间间隔 + 焦段分段 + 64-bit dHash 汉明距离聚类，
-//! 自动为每个连拍簇标记最佳锐度推荐帧。
+//! 自动为每个连拍簇标记综合最佳推荐帧。
 
 use alba_model::{CullPick, CullReport};
 
@@ -19,9 +19,9 @@ pub struct BurstClusterConfig {
 impl Default for BurstClusterConfig {
     fn default() -> Self {
         Self {
-            max_time_gap_s: 4.0,
+            max_time_gap_s: 3.5,
             max_focal_rel_diff: 0.15,
-            max_dhash_distance: 14,
+            max_dhash_distance: 10,
         }
     }
 }
@@ -41,7 +41,7 @@ pub struct BurstCluster {
     pub group_id: String,
     /// 组内条目在输入切片中的索引
     pub member_indices: Vec<usize>,
-    /// 自动推荐的最佳锐度帧索引
+    /// 自动推荐的综合最佳帧索引
     pub best_index: usize,
 }
 
@@ -115,11 +115,19 @@ fn focal_compatible(a: Option<f32>, b: Option<f32>, max_rel_diff: f32) -> bool {
     }
 }
 
-fn time_compatible(a: Option<f64>, b: Option<f64>, max_gap_s: f64) -> bool {
-    match (a, b) {
-        (Some(ta), Some(tb)) => (ta - tb).abs() <= max_gap_s,
-        _ => true,
+pub(crate) fn histogram(frame: &RgbFrame) -> [f32; 16] {
+    let mut bins = [0.; 16];
+    let mut total = 0f32;
+    for p in frame.rgb.as_chunks::<3>().0.iter().step_by(13) {
+        let luma = (54 * p[0] as usize + 183 * p[1] as usize + 19 * p[2] as usize) >> 12;
+        bins[luma] += 1.;
+        total += 1.;
     }
+    bins.map(|n| n / total.max(1.))
+}
+
+fn histogram_of(item: &CullItem) -> Option<[f32; 16]> {
+    serde_json::from_value(item.report.extra.get("luma_histogram")?.clone()).ok()
 }
 
 /// 对一批照片按拍摄时间、焦段与 dHash 聚出连拍簇，并回写 `burst_group` 与最佳推荐帧 `CullPick::Pick`。
@@ -139,38 +147,50 @@ pub fn cluster_bursts(items: &mut [CullItem], config: &BurstClusterConfig) -> Ve
         },
     );
 
+    // 先硬切时间窗，视觉检索不可回溯至上一个时间窗。
+    let hist: Vec<_> = items.iter().map(histogram_of).collect();
     let mut raw_groups: Vec<Vec<usize>> = Vec::new();
-    for &idx in &order {
-        let mut joined = false;
-        if let Some(last_group) = raw_groups.last_mut() {
-            let prev_idx = *last_group.last().expect("组非空");
-            let anchor_idx = last_group[0];
-            let prev = &items[prev_idx];
-            let anchor = &items[anchor_idx];
-            let cur = &items[idx];
-
-            let ok_time = time_compatible(
-                prev.exif.capture_time_s,
-                cur.exif.capture_time_s,
-                config.max_time_gap_s,
-            );
-            let ok_focal = focal_compatible(
-                prev.exif.focal_length_mm,
-                cur.exif.focal_length_mm,
-                config.max_focal_rel_diff,
-            );
-            let dist_prev = hamming_distance(prev.dhash, cur.dhash);
-            let dist_anchor = hamming_distance(anchor.dhash, cur.dhash);
-            let ok_visual = dist_prev <= config.max_dhash_distance
-                && dist_anchor <= config.max_dhash_distance.saturating_add(4);
-
-            if ok_time && ok_focal && ok_visual {
-                last_group.push(idx);
-                joined = true;
-            }
+    for item in items.iter_mut() {
+        item.report.burst_group = None;
+        item.report.notes.retain(|n| n != "连拍综合最佳推荐帧");
+        if item.report.pick == CullPick::Pick {
+            item.report.pick = CullPick::Unrated;
         }
-        if !joined {
-            raw_groups.push(vec![idx]);
+    }
+    for window in order.chunk_by(|&i, &j| {
+        match (items[i].exif.capture_time_s, items[j].exif.capture_time_s) {
+            (Some(a), Some(b)) => b - a <= 10.,
+            (None, None) => true,
+            _ => false,
+        }
+    }) {
+        let start = raw_groups.len();
+        for &idx in window {
+            let cur = &items[idx];
+            let group = raw_groups[start..].iter_mut().rev().find(|g| {
+                let anchor = g[0];
+                let other = &items[anchor];
+                let near = items[*g.last().unwrap()]
+                    .exif
+                    .capture_time_s
+                    .zip(cur.exif.capture_time_s)
+                    .is_some_and(|(a, b)| b - a <= config.max_time_gap_s);
+                let dist = hamming_distance(other.dhash, cur.dhash);
+                focal_compatible(
+                    other.exif.focal_length_mm,
+                    cur.exif.focal_length_mm,
+                    config.max_focal_rel_diff,
+                ) && (dist <= config.max_dhash_distance
+                    || (near && dist <= 24)
+                    || hist[anchor].zip(hist[idx]).is_some_and(|(a, b)| {
+                        a.iter().zip(b).map(|(x, y)| x.min(y)).sum::<f32>() >= 0.90
+                    }))
+            });
+            if let Some(group) = group {
+                group.push(idx)
+            } else {
+                raw_groups.push(vec![idx])
+            }
         }
     }
 
@@ -189,19 +209,20 @@ pub fn cluster_bursts(items: &mut [CullItem], config: &BurstClusterConfig) -> Ve
             .max_by(|&&a, &&b| {
                 let ra = &items[a].report;
                 let rb = &items[b].report;
-                ra.sharpness_focus
-                    .total_cmp(&rb.sharpness_focus)
+                (ra.pick != CullPick::Reject)
+                    .cmp(&(rb.pick != CullPick::Reject))
                     .then_with(|| ra.score.total_cmp(&rb.score))
+                    .then_with(|| ra.sharpness_focus.total_cmp(&rb.sharpness_focus))
             })
             .expect("连拍簇至少 2 帧");
 
         for &idx in &members {
             let report = &mut items[idx].report;
             report.burst_group = Some(group_id.clone());
-            if idx == best_index {
+            if idx == best_index && report.pick != CullPick::Reject {
                 report.pick = CullPick::Pick;
-                if !report.notes.iter().any(|n| n.contains("连拍最佳锐度")) {
-                    report.notes.push("连拍最佳锐度推荐帧".into());
+                if !report.notes.iter().any(|n| n.contains("连拍综合最佳")) {
+                    report.notes.push("连拍综合最佳推荐帧".into());
                 }
             }
         }

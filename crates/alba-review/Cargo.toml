@@ -1,0 +1,22 @@
+[package]
+name = "alba-review"
+description = "Alba（晨曦）L3 受控看图：2×2 轻拼图（≤145 KB）、192/256 px 无损 WebP 裁片与自动选点、分通道溢出诊断、离线四方对照 HTML。"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[package.metadata.alba]
+layer = 3
+
+[dependencies]
+alba-model.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+image.workspace = true
+image-webp.workspace = true
+fast_image_resize = "6"
+base64.workspace = true
+
+[lints]
+workspace = true

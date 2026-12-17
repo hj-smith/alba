@@ -30,6 +30,13 @@ fn convert(rgb: &[f32], src: ColorProfile, dst: &ColorProfile) -> Result<Vec<f32
     tx.transform(rgb, &mut out).map_err(err)?;
     Ok(out)
 }
+pub fn decode_rgb(rgb: &[f32], icc: &[u8]) -> Result<Vec<f32>> {
+    convert(
+        rgb,
+        ColorProfile::new_from_slice(icc).map_err(err)?,
+        &profile(ColorDomain::LinearRec2020)?,
+    )
+}
 /// 线性 Rec.2020 交错 RGB → 目标 16 位 RGB 与可嵌入的 ICC 字节。
 pub fn encode16(rgb: &[f32], domain: ColorDomain) -> Result<(Vec<u16>, Vec<u8>)> {
     let dst = profile(domain)?;

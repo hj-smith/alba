@@ -1,0 +1,7 @@
+[package]
+name = "libfuzzer-sys"
+version = "0.4.13"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "空壳：rav1e 仅在 cfg(fuzzing) 下引用 libfuzzer-sys（会编译 C++ libFuzzer，NCSA 许可）。Alba 从不做 fuzz 构建，用空壳把这条 C++ 依赖从依赖图里彻底拿掉。"

@@ -38,17 +38,59 @@ pub fn sanitize_text(raw: &str) -> String {
 }
 
 fn redact_secrets(line: &str) -> String {
-    let mut result = line.to_owned();
-    for prefix in ["sk-", "ghp_", "gho_", "AIza", "Bearer "] {
-        if let Some(idx) = result.find(prefix) {
-            let keep = idx + prefix.len();
-            let rest = &result[keep..];
+    let mut result = String::new();
+    let mut rest = line;
+    while !rest.is_empty() {
+        if let Some(prefix) = ["sk-", "ghp_", "gho_", "github_pat_", "AIza", "Bearer "]
+            .into_iter()
+            .find(|p| rest.starts_with(p))
+        {
+            result.push_str(prefix);
+            rest = rest[prefix.len()..].trim_start();
             let end = rest
-                .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ',' | '}'))
-                .map(|rel| keep + rel)
-                .unwrap_or(result.len());
-            result.replace_range(keep..end, "[REDACTED]");
+                .find(|c: char| {
+                    c.is_whitespace() || matches!(c, '"' | '\'' | ',' | '}' | ';' | '&' | '，')
+                })
+                .unwrap_or(rest.len());
+            result.push_str("[REDACTED]");
+            rest = &rest[end..];
+            continue;
         }
+        let bytes = rest.as_bytes();
+        let drive = bytes[0].is_ascii_alphabetic()
+            && bytes.get(1) == Some(&b':')
+            && matches!(bytes.get(2), Some(b'/' | b'\\'));
+        let unix = rest.starts_with('/')
+            && !rest.starts_with("//")
+            && result.chars().last().is_none_or(|c| {
+                c.is_whitespace() || matches!(c, '=' | '(' | ':' | '"' | '\'' | '：')
+            });
+        if drive || unix || rest.starts_with("\\\\") {
+            let end = rest
+                .find(['"', '\'', ',', '}', ';', ')', '，', '；', '\t'])
+                .unwrap_or(rest.len());
+            // 空格可以属于目录或文件名；已读到文件扩展名时保留后续诊断。
+            let token = &rest[..end];
+            let last_separator = token.rfind(['/', '\\']).unwrap_or(0);
+            let end = token[last_separator..]
+                .rfind('.')
+                .and_then(|dot| {
+                    let ext_start = last_separator + dot + 1;
+                    let count = token[ext_start..]
+                        .bytes()
+                        .take_while(u8::is_ascii_alphanumeric)
+                        .count();
+                    let after = ext_start + count;
+                    (count > 0 && token[after..].starts_with(char::is_whitespace)).then_some(after)
+                })
+                .unwrap_or(end);
+            rest = &rest[end..];
+            result.push_str("[REDACTED_PATH]");
+            continue;
+        }
+        let c = rest.chars().next().unwrap();
+        result.push(c);
+        rest = &rest[c.len_utf8()..];
     }
     result
 }
@@ -62,7 +104,10 @@ pub fn build_feedback_bundle(input: &FeedbackInput) -> FeedbackBundle {
         "ai" => "[AI]",
         _ => "[Feedback]",
     };
-    let issue_title = format!("{title_prefix} {}", input.title.trim());
+    let issue_title = format!(
+        "{title_prefix} {}",
+        sanitize_text(input.title.trim()).replace(['\r', '\n'], " ")
+    );
 
     let gpu_line = input
         .adapter
@@ -77,10 +122,10 @@ pub fn build_feedback_bundle(input: &FeedbackInput) -> FeedbackBundle {
          - **操作系统**：`{}` / `{}`\n\
          - **GPU 后端**：`{}`\n",
         sanitize_text(&input.description),
-        input.app_version,
+        sanitize_text(&input.app_version),
         std::env::consts::OS,
         std::env::consts::ARCH,
-        gpu_line
+        sanitize_text(&gpu_line)
     );
 
     if let Some(recipe) = &input.active_recipe
@@ -137,17 +182,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn redacts_complete_paths_with_spaces() {
+        assert_eq!(
+            sanitize_text(
+                r"C:\Users\Some Name\private.nef failed; /home/Some Name/private.nef failed"
+            ),
+            "[REDACTED_PATH] failed; [REDACTED_PATH] failed"
+        );
+    }
+    #[test]
     fn redacts_api_keys_and_builds_valid_issue_url() {
         let bundle = build_feedback_bundle(&FeedbackInput {
             repo: "hj-smith/alba".into(),
             app_version: "0.1.0".into(),
-            title: "高光重建滑块响应测试".into(),
+            title: r"高光 sk-private sk-second, C:\Users\some name\a.jpg, /home/secret/a".into(),
             description: "使用 sk-1234567890abcdef 测试时遇到日志".into(),
             category: "bug".into(),
             adapter: None,
             active_recipe: None,
             tail_logs: vec!["Authorization: Bearer secret_token_xyz".into()],
         });
+        assert_eq!(bundle.issue_title.matches("[REDACTED]").count(), 2);
+        assert_eq!(bundle.issue_title.matches("[REDACTED_PATH]").count(), 2);
+        for secret in ["private", "second", "some name", "secret"] {
+            assert!(!bundle.prefilled_github_url.contains(secret));
+        }
         assert!(!bundle.issue_body_markdown.contains("1234567890abcdef"));
         assert!(!bundle.issue_body_markdown.contains("secret_token_xyz"));
         assert!(bundle.issue_body_markdown.contains("[REDACTED]"));

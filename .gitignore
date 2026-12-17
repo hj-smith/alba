@@ -17,13 +17,19 @@
 /cache/
 /.alba-cache/
 
-# 前端
+# 前端与移动端
 node_modules/
 /apps/ui/dist/
+/apps/alba-mobile/dist/
+/apps/alba-mobile/.expo/
+/apps/alba-mobile/android/
+/apps/alba-mobile/ios/
+/alba-data/
 
 # Python 侧车
 .venv/
 __pycache__/
+.pytest_cache/
 *.pyc
 
 # 商业预设、RAW 原片与参考图一律不进仓库（只在本机按路径和 sha256 引用）
@@ -73,3 +79,5 @@ desktop.ini
 /docs/P1-*.md
 /docs/P2-*.md
 /docs/P3-*.md
+/docs/P4-*.md
+/docs/P5_*.md

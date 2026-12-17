@@ -1,8 +1,9 @@
 //! 从打包 u16 到 GPU 工作底图。阶段之间只交换显存缓冲。
 use crate::gpu_exec::Gpu;
-use alba_color::{geometry::Opcode, matrix, sensor};
+use alba_color::{geometry::Opcode, matrix, sensor, tonemap};
 use alba_model::{AlbaError, GlobalWhiteboxParams, Result, SensorFrame};
 use glam::Vec3;
+use rayon::prelude::*;
 use wgpu::{self as w, BufferUsages as Usage, util::DeviceExt};
 
 /// 按平面展开操作表。反向遍历回溯坐标，到源图后保留源端增益。
@@ -63,6 +64,10 @@ impl<'a> RawGpu<'a> {
             label: Some("Alba Sensor"),
             source: w::ShaderSource::Wgsl(include_str!("wgsl/raw.wgsl").into()),
         });
+        if let Some(e) = pollster::block_on(scope.pop()) {
+            return Err(AlbaError::Render(e.to_string()));
+        }
+        // 各入口独立编译，按原次序收集，避免首次代理串行等待八次 DX12 编译。
         let pipes = [
             "seeds",
             "propagate",
@@ -72,10 +77,14 @@ impl<'a> RawGpu<'a> {
             "demosaic",
             "preview",
             "working",
+            "capture",
+            "chroma_grid",
         ]
-        .into_iter()
+        .into_par_iter()
         .map(|name| {
-            gpu.device
+            let scope = gpu.device.push_error_scope(w::ErrorFilter::Validation);
+            let pipeline = gpu
+                .device
                 .create_compute_pipeline(&w::ComputePipelineDescriptor {
                     label: Some(name),
                     layout: None,
@@ -83,12 +92,13 @@ impl<'a> RawGpu<'a> {
                     entry_point: Some(name),
                     compilation_options: Default::default(),
                     cache: None,
-                })
+                });
+            if let Some(e) = pollster::block_on(scope.pop()) {
+                return Err(AlbaError::Render(e.to_string()));
+            }
+            Ok(pipeline)
         })
-        .collect();
-        if let Some(e) = pollster::block_on(scope.pop()) {
-            return Err(AlbaError::Render(e.to_string()));
-        }
+        .collect::<Result<Vec<_>>>()?;
         Ok(Self {
             gpu,
             pipes,
@@ -105,13 +115,30 @@ impl<'a> RawGpu<'a> {
         ops: &[Opcode],
         half: bool,
     ) -> Result<w::Buffer> {
+        self.develop_with_capture(frame, params, t, neutral, ops, half, true)
+    }
+    /// 显式细节锐化或极小缩略图可跳过捕获锐化，色彩标定不变。
+    #[allow(clippy::too_many_arguments)]
+    pub fn develop_with_capture(
+        &self,
+        frame: &SensorFrame,
+        params: &GlobalWhiteboxParams,
+        t: f32,
+        neutral: Vec3,
+        ops: &[Opcode],
+        half: bool,
+        sharpen: bool,
+    ) -> Result<w::Buffer> {
         let (phase, white) = sensor::calibration(frame)?;
+        let clip = sensor::clip_ratio(frame, white);
         let info = &frame.info;
         let (wb, m) = matrix::camera(
             info,
             params.temperature_k.unwrap_or(t),
             matrix::selected_neutral(info, params.temperature_k, params.tint, neutral),
         )?;
+        let profile = crate::Profile::read(info)?;
+
         let (w, h) = (info.width, info.height);
         let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
         let (ow, oh) = if half { (w / 2, h / 2) } else { (w, h) };
@@ -142,7 +169,14 @@ impl<'a> RawGpu<'a> {
             })
         };
         let data = init(bytemuck::cast_slice(&frame.data), Usage::STORAGE);
-        let geo = geometry(if params.lens_correction { ops } else { &[] });
+        let mut geo = geometry(if params.lens_correction { ops } else { &[] });
+        geo.extend(profile.curve.iter().flatten());
+        let calibration = crate::calibration::Calibration::read(
+            info,
+            params.temperature_k.unwrap_or(t),
+            params.lens_correction && !ops.iter().any(|o| matches!(o, Opcode::Gain(_))),
+        )?;
+        let tables = calibration.append(&mut geo);
         let maps = init(bytemuck::cast_slice(&geo), Usage::STORAGE);
         let mut enc = dev.create_command_encoder(&Default::default());
         let mut run = |pipe: usize, x: u32, y: u32, radius: u32, bindings: &[(u32, &w::Buffer)]| {
@@ -157,13 +191,36 @@ impl<'a> RawGpu<'a> {
                 phase.0.map(|v| v as f32),
                 info.black_level,
                 white,
-                wb.extend(0.).to_array(),
-                m.x_axis.extend(0.).to_array(),
-                m.y_axis.extend(0.).to_array(),
-                m.z_axis.extend(0.).to_array(),
-                [ow as f32, oh as f32, 0., 0.],
+                wb.extend(sharpen as u8 as f32 * if half { 0.24 } else { 1.35 })
+                    .to_array(),
+                m.x_axis.extend(profile.gain).to_array(),
+                m.y_axis.extend(profile.detail as u8 as f32).to_array(),
+                m.z_axis
+                    .extend(profile.camera_render as u8 as f32)
+                    .to_array(),
+                [ow as f32, oh as f32, clip, profile.curve.len() as f32],
+                tables[0],
+                tables[1],
+                [
+                    calibration.lens[0],
+                    calibration.lens[1],
+                    crate::capture::chroma_step(half) as f32,
+                    crate::capture::variance_scale(info.iso.unwrap_or(250.), half),
+                ],
             ];
-            let uniform = init(bytemuck::cast_slice(&p), Usage::UNIFORM);
+            let mut uniforms = [[0.; 4]; 22];
+            uniforms[..12].copy_from_slice(&p);
+            uniforms[12] = tonemap::AGX;
+            for (cols, mat) in uniforms[13..].as_chunks_mut::<3>().0.iter_mut().zip([
+                tonemap::outset().inverse(),
+                tonemap::inset().inverse(),
+                matrix::srgb(),
+            ]) {
+                for (i, col) in cols.iter_mut().enumerate() {
+                    *col = mat.col(i).extend(0.).to_array();
+                }
+            }
+            let uniform = init(bytemuck::cast_slice(&uniforms), Usage::UNIFORM);
             let mut entries = vec![w::BindGroupEntry {
                 binding: 0,
                 resource: uniform.as_entire_binding(),
@@ -207,6 +264,17 @@ impl<'a> RawGpu<'a> {
             b = alloc(ow as u64 * oh as u64 * 16)
         }
         run(7, ow, oh, 0, &[(2, &a), (3, &b), (4, &maps)]);
+        if profile.detail {
+            if a.size() != b.size() {
+                a = alloc(b.size());
+            }
+            let step = crate::capture::chroma_step(half) as u32;
+            let (gw, gh) = (ow.div_ceil(step), oh.div_ceil(step));
+            let grid = alloc(gw as u64 * gh as u64 * 16);
+            run(9, gw, gh, 0, &[(2, &b), (3, &grid)]);
+            run(8, ow, oh, 0, &[(2, &b), (3, &a), (4, &maps), (5, &grid)]);
+            std::mem::swap(&mut a, &mut b);
+        }
         self.gpu.queue.submit([enc.finish()]);
         Ok(b)
     }

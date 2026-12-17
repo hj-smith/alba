@@ -22,12 +22,17 @@ use tokio::process::{Child, Command};
 use tokio_util::sync::CancellationToken;
 
 use super::http::{Parsed, json_schema_instruction};
+mod codex;
 use crate::config::{ExecutorKind, ModelSlot, ProviderSource, ThinkingLevel};
 use crate::error::{LlmError, Result, clip};
 use crate::provider::LlmProvider;
 use crate::types::{
     ContentPart, EventSink, ImageData, ImageInput, LlmEvent, LlmRequest, LlmResponse, ModelInfo,
     Role, TokenUsage, ToolCall, sniff_mime,
+};
+pub use codex::{
+    CodexImageGenRequest, CodexImageGenResponse, model_supports_image_generation,
+    resolve_codex_image_model,
 };
 
 /// Windows `CREATE_NO_WINDOW`：子进程不弹黑框。
@@ -564,21 +569,7 @@ impl ExecutorProvider {
                 }
             }
             ExecutorKind::CodexCli => {
-                push(
-                    &mut args,
-                    &["exec", "--skip-git-repo-check", "--json", "-C"],
-                );
-                args.push(task.dir.display().to_string());
-                if !model.is_empty() {
-                    push(&mut args, &["-m", model]);
-                }
-                args.extend([
-                    "-c".into(),
-                    format!("model_reasoning_effort={}", self.effort(request.thinking)),
-                ]);
-                for image in &task.images {
-                    args.push(format!("--image={}", image.display()));
-                }
+                args = self.codex_args(request, task, false);
                 if let Some(mcp) = &self.mcp {
                     for item in mcp.codex_overrides() {
                         args.extend(["-c".into(), item]);
@@ -655,6 +646,28 @@ struct TaskFiles {
     prompt_file: PathBuf,
     images: Vec<PathBuf>,
     image_dirs: Vec<PathBuf>,
+    keep: bool,
+}
+
+impl Drop for TaskFiles {
+    fn drop(&mut self) {
+        if !self.keep {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+}
+
+struct DirCleanupGuard {
+    dir: PathBuf,
+    armed: bool,
+}
+
+impl Drop for DirCleanupGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
 }
 
 impl ExecutorProvider {
@@ -664,10 +677,14 @@ impl ExecutorProvider {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis())
             .unwrap_or(0);
-        let dir = self
-            .workdir_root
-            .join(format!("task-{}-{stamp}-{index}", std::process::id()));
-        tokio::fs::create_dir_all(&dir).await?;
+        let root = std::path::absolute(&self.workdir_root)?;
+        tokio::fs::create_dir_all(&root).await?;
+        let dir = root.join(format!("task-{}-{stamp}-{index}", std::process::id()));
+        tokio::fs::create_dir(&dir).await?;
+        let mut cleanup = DirCleanupGuard {
+            dir: dir.clone(),
+            armed: !self.keep_workdir,
+        };
 
         // 收集所有图像：路径图直接用原路径，base64 图写成文件
         let mut images: Vec<PathBuf> = Vec::new();
@@ -791,12 +808,14 @@ impl ExecutorProvider {
             .collect();
         image_dirs.sort();
         image_dirs.dedup();
+        cleanup.armed = false;
         Ok(TaskFiles {
             dir,
             prompt,
             prompt_file,
             images,
             image_dirs,
+            keep: self.keep_workdir,
         })
     }
 }
@@ -836,14 +855,13 @@ impl LlmProvider for ExecutorProvider {
             }
         }
         .await;
-        if !self.keep_workdir {
-            let _ = tokio::fs::remove_dir_all(&task.dir).await;
-        }
+        drop(task);
         Ok(result?.into_response(&self.name, request, started.elapsed()))
     }
 
     async fn list_models(&self) -> Result<Vec<ModelInfo>> {
         let (args, static_ids): (&[&str], &[&str]) = match self.kind {
+            ExecutorKind::CodexCli => return Ok(codex::models(codex::home().as_deref())),
             ExecutorKind::ClaudeCodeCli => (&[], &["opus", "sonnet", "haiku", "fable"]),
             ExecutorKind::AntigravityCli => (&["models"], &[]),
             ExecutorKind::PiCli => (&["--list-models"], &[]),
@@ -951,6 +969,12 @@ fn stream_line(kind: &ExecutorKind, line: &str, sink: &EventSink) {
             _ => {}
         },
         ExecutorKind::CodexCli => {
+            if codex::image_event(&event).is_some() {
+                sink(LlmEvent::Status {
+                    message: "正在用 Codex GPT 生成图像...".into(),
+                });
+                return;
+            }
             let item = &event["item"];
             let item_type = item["type"]
                 .as_str()
@@ -1098,12 +1122,29 @@ fn parse_claude(lines: &[String]) -> std::result::Result<Parsed, String> {
 }
 
 fn parse_codex(lines: &[String]) -> std::result::Result<Parsed, String> {
+    parse_codex_events(lines, None).map(|(parsed, _)| parsed)
+}
+
+// 生图任务可只输出工作目录文件，普通对话仍要求实际回答或生图事件。
+fn parse_codex_events(
+    lines: &[String],
+    workspace: Option<(&TaskFiles, std::time::SystemTime)>,
+) -> std::result::Result<(Parsed, Option<codex::Image>), String> {
     let mut parsed = Parsed::default();
     let mut thinking: Vec<String> = Vec::new();
     let mut answer: Option<String> = None;
     let mut error: Option<String> = None;
+    let mut images = Vec::new();
     for event in json_lines(lines) {
+        if let Some(model) = event["model"].as_str().or(event["item"]["model"].as_str()) {
+            parsed.actual_model = Some(model.to_owned());
+        }
+        if codex::image_event(&event).is_some() {
+            images.push(event);
+            continue;
+        }
         match event["type"].as_str() {
+            Some("agent_message") => answer = codex::message_text(&event).map(str::to_owned),
             Some("thread.started") => {
                 parsed.session_id = event["thread_id"].as_str().map(str::to_owned)
             }
@@ -1111,7 +1152,7 @@ fn parse_codex(lines: &[String]) -> std::result::Result<Parsed, String> {
                 let item = &event["item"];
                 match item["type"].as_str().or(item["item_type"].as_str()) {
                     Some("agent_message" | "assistant_message") => {
-                        answer = item["text"].as_str().map(str::to_owned)
+                        answer = codex::message_text(&event).map(str::to_owned)
                     }
                     Some("reasoning") => thinking.extend(item["text"].as_str().map(str::to_owned)),
                     _ => {}
@@ -1129,23 +1170,28 @@ fn parse_codex(lines: &[String]) -> std::result::Result<Parsed, String> {
                 };
             }
             Some("turn.failed") => {
-                error = event
+                let reason = event
                     .pointer("/error/message")
                     .and_then(Value::as_str)
-                    .map(str::to_owned)
+                    .unwrap_or("本轮执行失败");
+                return Err(format!("Codex 报错：{reason}"));
             }
             Some("error") => error = event["message"].as_str().map(str::to_owned),
             _ => {}
         }
     }
-    match (answer, error) {
-        (Some(text), _) => {
-            parsed.content = text_parsed(thinking.join("\n"), text);
-            Ok(parsed)
-        }
-        (None, Some(error)) => Err(format!("Codex 报错：{error}")),
-        (None, None) => Err("Codex 没有输出回答".to_owned()),
+    if let Some(error) = error
+        && (workspace.is_some() || answer.is_none())
+    {
+        return Err(format!("Codex 报错：{error}"));
     }
+    let image = codex::recover(workspace, &images, answer.as_deref().unwrap_or_default())?;
+    if let Some(text) = answer {
+        parsed.content = text_parsed(thinking.join("\n"), text);
+    } else if workspace.is_none() && image.is_none() {
+        return Err("Codex 没有输出回答".to_owned());
+    }
+    Ok((parsed, image))
 }
 
 fn parse_agy(lines: &[String]) -> std::result::Result<Parsed, String> {

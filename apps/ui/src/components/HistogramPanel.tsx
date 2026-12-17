@@ -1,4 +1,5 @@
 import React from "react";
+import { Switch } from "@/components/liquid-glass/controls/Switch";
 import type { HistogramStats } from "../types/alba";
 
 interface HistogramPanelProps {
@@ -40,20 +41,27 @@ export const HistogramPanel: React.FC<HistogramPanelProps> = ({
       }}
     >
       <div className="mb-1.5 flex items-center justify-between text-[10px]">
-        <span style={{ color: "var(--alba-muted)" }}>实时直方图 · Linear → sRGB</span>
-        <button
-          type="button"
-          onClick={onToggleClipping}
-          title="切换画布高光/暗部溢出警示叠层 (J)"
-          className="rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors"
-          style={{
-            background: showClipping ? "var(--alba-accent-soft)" : "transparent",
-            color: showClipping ? "var(--alba-accent)" : "var(--alba-subtle)",
-            border: `1px solid ${showClipping ? "var(--alba-accent)" : "var(--alba-border)"}`,
-          }}
+        <span style={{ color: "var(--alba-muted)" }}>直方图 · 亮度分布</span>
+        <div
+          className="flex items-center gap-1.5"
+          title="显示高光过曝与暗部死黑提示 (J)"
         >
-          {showClipping ? "溢出警示 · 开" : "溢出警示"}
-        </button>
+          <span
+            className="text-[10px] font-medium"
+            style={{ color: showClipping ? "var(--alba-accent)" : "var(--alba-subtle)" }}
+          >
+            过曝提示
+          </span>
+          <Switch
+            size="sm"
+            label=""
+            color="#e2b478"
+            checked={showClipping}
+            onChange={(next) => {
+              if (next !== showClipping) onToggleClipping();
+            }}
+          />
+        </div>
       </div>
 
       <svg
@@ -92,7 +100,7 @@ export const HistogramPanel: React.FC<HistogramPanelProps> = ({
               fontWeight: stats.clipHighR > 0.2 ? 600 : 400,
             }}
           >
-            R {stats.clipHighR.toFixed(1)}%
+            红 {stats.clipHighR.toFixed(1)}%
           </span>
           <span
             style={{
@@ -100,7 +108,7 @@ export const HistogramPanel: React.FC<HistogramPanelProps> = ({
               fontWeight: stats.clipHighG > 0.2 ? 600 : 400,
             }}
           >
-            G {stats.clipHighG.toFixed(1)}%
+            绿 {stats.clipHighG.toFixed(1)}%
           </span>
           <span
             style={{
@@ -108,13 +116,13 @@ export const HistogramPanel: React.FC<HistogramPanelProps> = ({
               fontWeight: stats.clipHighB > 0.2 ? 600 : 400,
             }}
           >
-            B {stats.clipHighB.toFixed(1)}%
+            蓝 {stats.clipHighB.toFixed(1)}%
           </span>
           {hasHighClip && (
             <span
               className="h-1.5 w-1.5 rounded-full"
               style={{ background: "var(--alba-danger)" }}
-              title="存在通道高光溢出"
+              title="部分色彩通道存在高光过曝"
             />
           )}
         </div>

@@ -1,7 +1,7 @@
 //! `alba-onnx-worker` 命令行与 JSON-Lines 短命推理服务入口。
 
 use std::io::{self, BufRead, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::Duration;
@@ -173,6 +173,19 @@ enum Commands {
         strength_override: Option<f32>,
     },
 
+    /// 检查 ONNX Runtime 和模型文件，逐一显示 SHA-256 状态。
+    Status {
+        #[arg(long, default_value = "models")]
+        models_dir: PathBuf,
+    },
+    /// 下载并校验清单里的公开模型。个性化模型由本地训练器提供。
+    SetupModels {
+        #[arg(long, default_value = "models")]
+        models_dir: PathBuf,
+        /// 仅安装指定 model_id。
+        #[arg(long)]
+        model_id: Option<String>,
+    },
     /// 输出内置支持的全部宽松许可 ONNX 模型下载清单与 SHA-256 校验规范。
     ModelManifest {
         /// 输出紧凑单行 JSON（默认美化多行 JSON）。
@@ -193,6 +206,14 @@ fn main() -> Result<()> {
     let device: DevicePreference = cli.device.into();
 
     match cli.command {
+        Commands::Status { models_dir } => model_status(&models_dir, cli.ort_dylib.as_deref()),
+        Commands::SetupModels {
+            models_dir,
+            model_id,
+        } => {
+            setup_models(&models_dir, model_id.as_deref())?;
+            model_status(&models_dir, cli.ort_dylib.as_deref())
+        }
         Commands::ModelManifest { compact } => {
             let manifest = builtin_model_manifest();
             let text = if compact {
@@ -345,5 +366,146 @@ fn run_jsonl_loop(idle_timeout_ms: u64) -> Result<()> {
         }
     }
 
+    Ok(())
+}
+
+fn model_status(dir: &Path, dylib: Option<&Path>) -> Result<()> {
+    use alba_onnx_worker::{manifest::compute_file_sha256, runtime};
+    match runtime::resolve_ort_dylib(dylib) {
+        Ok(path) if path.is_file() => println!("ONNX Runtime 已找到 {}", path.display()),
+        _ => println!(
+            "未找到 {}，请将匹配本机架构的 ONNX Runtime 动态库放到程序旁，或用 --ort-dylib 指定路径。",
+            runtime::default_ort_dylib_filename()
+        ),
+    }
+    let mut missing = 0;
+    for model in builtin_model_manifest().models {
+        let local = model.download_url.starts_with("local://");
+        let path = if local {
+            dir.join("personalized")
+        } else {
+            dir.to_owned()
+        }
+        .join(&model.filename);
+        if !path.is_file() {
+            println!(
+                "{} 缺失 {}{}",
+                model.model_id,
+                path.display(),
+                if local {
+                    "（本地训练或插件提供）"
+                } else {
+                    ""
+                }
+            );
+            if !local {
+                missing += 1;
+            }
+            continue;
+        }
+        let actual = compute_file_sha256(&path)?;
+        let expected = match model.sha256 {
+            Some(hash) => Some(hash),
+            None => {
+                let side = path.with_extension("onnx.sha256");
+                let metrics = path.with_file_name("metrics.json");
+                if side.is_file() {
+                    std::fs::read_to_string(side)?
+                        .split_whitespace()
+                        .next()
+                        .map(str::to_owned)
+                } else if model.model_id == "fedpaie-clut-enhancer" && metrics.is_file() {
+                    let v: serde_json::Value = serde_json::from_slice(&std::fs::read(metrics)?)?;
+                    v.pointer("/artifacts/onnx_sha256")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_owned)
+                } else {
+                    None
+                }
+            }
+        };
+        let status = match expected {
+            Some(expected) if expected.eq_ignore_ascii_case(&actual) => "校验通过",
+            Some(_) => {
+                missing += 1;
+                "校验失败，请移走损坏的文件后重新安装"
+            }
+            None => "已计算，缺少可比对的 .onnx.sha256",
+        };
+        println!("{} {status} SHA-256 {actual}", model.model_id);
+    }
+    if missing > 0 {
+        println!(
+            "请执行 alba-onnx-worker setup-models --models-dir \"{}\" 安装公开模型。",
+            dir.display()
+        );
+    }
+    Ok(())
+}
+
+fn setup_models(dir: &Path, selected: Option<&str>) -> Result<()> {
+    use alba_onnx_worker::manifest::verify_file_sha256;
+    let manifest = builtin_model_manifest();
+    if let Some(id) = selected
+        && !manifest.models.iter().any(|m| m.model_id == id)
+    {
+        anyhow::bail!("未找到模型 {id}，请用 model-manifest 查看清单");
+    }
+    std::fs::create_dir_all(dir)?;
+    for model in manifest
+        .models
+        .into_iter()
+        .filter(|m| selected.is_none_or(|id| m.model_id == id))
+    {
+        let Some(hash) = model.sha256 else {
+            if selected.is_some() {
+                anyhow::bail!(
+                    "{} 是个性化模型，请由 alba-trainer 或本地插件提供",
+                    model.model_id
+                );
+            }
+            continue;
+        };
+        let dst = dir.join(&model.filename);
+        if dst.exists() {
+            verify_file_sha256(&dst, &hash).context("已存在文件校验失败，未覆盖原文件")?;
+            continue;
+        }
+        let part = dir.join(format!(".{}.{}.part", model.filename, std::process::id()));
+        let file = std::fs::File::create_new(&part)?;
+        println!(
+            "正在下载 {}（约 {:.1} MiB）",
+            model.model_id, model.approx_size_mib
+        );
+        let result = (|| -> Result<()> {
+            let status = std::process::Command::new("curl")
+                .args([
+                    "--disable",
+                    "--fail",
+                    "--silent",
+                    "--show-error",
+                    "--location",
+                    "--proto",
+                    "=https",
+                    "--proto-redir",
+                    "=https",
+                    "--connect-timeout",
+                    "20",
+                    "--max-time",
+                    "1200",
+                ])
+                .arg(&model.download_url)
+                .stdout(file)
+                .status()
+                .context("无法启动 curl，请先安装 curl")?;
+            anyhow::ensure!(status.success(), "下载 {} 失败：{status}", model.model_id);
+            verify_file_sha256(&part, &hash)?;
+            std::fs::hard_link(&part, &dst)?;
+            Ok(())
+        })();
+        let cleanup = std::fs::remove_file(&part);
+        result?;
+        cleanup?;
+    }
     Ok(())
 }

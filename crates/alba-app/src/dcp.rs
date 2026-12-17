@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use alba_model::{AlbaError, RawInfo, Result};
+use alba_model::{AlbaError, DcpTable, RawInfo, Result};
 use serde::{Deserialize, Serialize};
 
 const TAG_UNIQUE_CAMERA_MODEL: u16 = 50708;
@@ -31,30 +31,83 @@ pub struct DcpProfile {
     pub color_matrix_2: Option<[f32; 9]>,
     pub forward_matrix_1: Option<[f32; 9]>,
     pub forward_matrix_2: Option<[f32; 9]>,
+    /// 配置文件提供的曝光补偿（EV）
+    #[serde(default)]
+    pub baseline_exposure_ev: Option<f32>,
     /// DNG 配置文件内置色调曲线控制点（输入, 输出）
     pub tone_curve: Vec<[f32; 2]>,
+    #[serde(default)]
+    pub hue_sat_maps: [DcpTable; 2],
+    #[serde(default)]
+    pub look_table: DcpTable,
 }
 
 impl DcpProfile {
+    pub(crate) fn apply_render_tags(&self, info: &mut RawInfo) {
+        // 机身基线曝光属于底片，配置偏移与 HSV 表必须整套替换。
+        for key in [
+            "dcp_baseline_exposure_ev",
+            "dcp_tone_curve",
+            "dcp_camera_render",
+            "dcp_illuminants",
+            "dcp_hsm1",
+            "dcp_hsm2",
+            "dcp_look",
+        ] {
+            info.extra.remove(key);
+        }
+        for (key, table) in [
+            ("dcp_hsm1", &self.hue_sat_maps[0]),
+            ("dcp_hsm2", &self.hue_sat_maps[1]),
+            ("dcp_look", &self.look_table),
+        ] {
+            if table.valid() {
+                info.extra.insert(key.into(), serde_json::json!(table));
+            }
+        }
+        if self.hue_sat_maps[0].valid() {
+            info.extra.insert(
+                "dcp_illuminants".into(),
+                serde_json::json!([
+                    self.calibration_illuminant_1.unwrap_or(17),
+                    self.calibration_illuminant_2.unwrap_or(21)
+                ]),
+            );
+        }
+        if self.profile_name.eq_ignore_ascii_case("Camera Standard") && !self.tone_curve.is_empty()
+        {
+            info.extra
+                .insert("dcp_camera_render".into(), serde_json::json!(true));
+        }
+        if info.model == "NIKON Z 7_2" {
+            info.extra
+                .insert("capture_detail".into(), serde_json::json!(true));
+        }
+        if let Some(ev) = self.baseline_exposure_ev {
+            info.extra
+                .insert("dcp_baseline_exposure_ev".into(), serde_json::json!(ev));
+        }
+        if !self.tone_curve.is_empty() {
+            info.extra
+                .insert("dcp_tone_curve".into(), serde_json::json!(self.tone_curve));
+        }
+    }
+
     /// 将 `.dcp` 矩阵补齐或覆盖到 [`RawInfo`] 上（保留原传感器尺寸与黑白电平）。
     pub fn apply_to_raw_info(&self, info: &mut RawInfo) {
-        if let Some(m) = self.color_matrix_1 {
-            info.color_matrix_1 = Some(m);
+        self.apply_render_tags(info);
+        if self.color_matrix_1.is_some() || self.color_matrix_2.is_some() {
+            info.color_matrix_1 = self.color_matrix_1;
+            info.color_matrix_2 = self.color_matrix_2;
+            info.forward_matrix_1 = self.forward_matrix_1;
+            info.forward_matrix_2 = self.forward_matrix_2;
+        } else if self.forward_matrix_1.is_some() || self.forward_matrix_2.is_some() {
+            info.forward_matrix_1 = self.forward_matrix_1;
+            info.forward_matrix_2 = self.forward_matrix_2;
         }
-        if let Some(m) = self.color_matrix_2 {
-            info.color_matrix_2 = Some(m);
-        }
-        if let Some(m) = self.forward_matrix_1 {
-            info.forward_matrix_1 = Some(m);
-        }
-        if let Some(m) = self.forward_matrix_2 {
-            info.forward_matrix_2 = Some(m);
-        }
-        if let Some(id) = self.calibration_illuminant_1 {
-            info.calibration_illuminant_1 = Some(id);
-        }
-        if let Some(id) = self.calibration_illuminant_2 {
-            info.calibration_illuminant_2 = Some(id);
+        if self.calibration_illuminant_1.is_some() || self.calibration_illuminant_2.is_some() {
+            info.calibration_illuminant_1 = self.calibration_illuminant_1;
+            info.calibration_illuminant_2 = self.calibration_illuminant_2;
         }
     }
 }
@@ -146,6 +199,44 @@ pub fn parse_dcp_bytes(bytes: &[u8]) -> Result<DcpProfile> {
         }
 
         match tag {
+            50937 | 50981 if ty == 4 && count == 3 => {
+                let dims = [
+                    read_u32(data_off)? as usize,
+                    read_u32(data_off + 4)? as usize,
+                    read_u32(data_off + 8)? as usize,
+                ];
+                if tag == 50937 {
+                    for m in &mut profile.hue_sat_maps {
+                        m.dims = dims;
+                    }
+                } else {
+                    profile.look_table.dims = dims;
+                }
+            }
+            50938 | 50939 | 50982 if ty == 11 && count.is_multiple_of(3) => {
+                let table = if tag == 50982 {
+                    &mut profile.look_table
+                } else {
+                    &mut profile.hue_sat_maps[(tag - 50938) as usize]
+                };
+                for i in (data_off..data_off + total_bytes).step_by(12) {
+                    let v = [read_f32(i)?, read_f32(i + 4)?, read_f32(i + 8)?];
+                    if !v.iter().all(|x| x.is_finite()) {
+                        return Err(AlbaError::Decode("DCP HSV 表包含非法浮点值".into()));
+                    }
+                    table.data.push(v);
+                }
+            }
+            51107 | 51108 if ty == 4 && count == 1 => {
+                let srgb = read_u32(data_off)? == 1;
+                if tag == 51107 {
+                    for m in &mut profile.hue_sat_maps {
+                        m.srgb = srgb;
+                    }
+                } else {
+                    profile.look_table.srgb = srgb;
+                }
+            }
             TAG_UNIQUE_CAMERA_MODEL if ty == 2 => {
                 profile.unique_camera_model = read_ascii(bytes, data_off, count);
             }
@@ -170,6 +261,16 @@ pub fn parse_dcp_bytes(bytes: &[u8]) -> Result<DcpProfile> {
             TAG_FORWARD_MATRIX_2 if ty == 10 && count >= 9 => {
                 profile.forward_matrix_2 = Some(read_srational_mat3(data_off, &read_i32)?);
             }
+            // BaselineExposure 与 DCP 的 BaselineExposureOffset（SRATIONAL）
+            50730 | 51109 if ty == 10 && count == 1 => {
+                let den = read_i32(data_off + 4)?;
+                if den != 0 {
+                    profile.baseline_exposure_ev = Some(
+                        profile.baseline_exposure_ev.unwrap_or_default()
+                            + read_i32(data_off)? as f32 / den as f32,
+                    );
+                }
+            }
             TAG_PROFILE_TONE_CURVE if ty == 11 && count >= 4 && count.is_multiple_of(2) => {
                 let mut pts = Vec::with_capacity(count / 2);
                 for i in (0..count).step_by(2) {
@@ -183,6 +284,11 @@ pub fn parse_dcp_bytes(bytes: &[u8]) -> Result<DcpProfile> {
         }
     }
 
+    for table in profile.hue_sat_maps.iter().chain([&profile.look_table]) {
+        if !table.data.is_empty() && !table.valid() {
+            return Err(AlbaError::Decode("DCP HSV 表维度与数据长度不符".into()));
+        }
+    }
     Ok(profile)
 }
 
@@ -232,51 +338,93 @@ pub fn default_dcp_search_dirs() -> Vec<PathBuf> {
 
 /// 标准化机型名称（忽略大小写、下划线、连字符与多余空格，便于匹配 `NIKON Z 7_2` ↔ `Nikon Z 7 2`）。
 fn normalize_camera_token(name: &str) -> String {
+    let lower = name.trim().to_ascii_lowercase();
+    let name = [
+        "nikon",
+        "canon",
+        "sony",
+        "fujifilm",
+        "hasselblad",
+        "panasonic",
+        "leica",
+        "olympus",
+        "pentax",
+        "dji",
+    ]
+    .iter()
+    .find_map(|brand| {
+        lower
+            .strip_prefix(brand)
+            .filter(|s| s.starts_with([' ', '_', '-']))
+    })
+    .unwrap_or(&lower);
     name.chars()
         .filter(|c| c.is_ascii_alphanumeric())
         .map(|c| c.to_ascii_lowercase())
         .collect()
 }
 
-/// 在给定目录（或本机默认目录）中查找匹配指定机型的 `.dcp` 配置文件，优先 `Adobe Standard`。
+/// 优先相机匹配标准，其次 Adobe 标准，其余风格须显式指定。
 pub fn discover_dcp_for_camera(camera_model: &str, extra_dirs: &[PathBuf]) -> Option<DcpProfile> {
+    discover_named_dcp(camera_model, extra_dirs, None)
+}
+
+/// 指定名称时只接受匹配的 ProfileName。
+pub fn discover_named_dcp(
+    camera_model: &str,
+    extra_dirs: &[PathBuf],
+    name: Option<&str>,
+) -> Option<DcpProfile> {
     let target = normalize_camera_token(camera_model);
     if target.is_empty() {
         return None;
     }
 
-    let mut dirs: Vec<PathBuf> = extra_dirs.to_vec();
-    dirs.extend(default_dcp_search_dirs());
-
     let mut candidates = Vec::new();
-    for dir in dirs {
-        if dir.is_dir() {
+    for dir in extra_dirs {
+        collect_dcp_candidates(dir, &target, &mut candidates, 0);
+    }
+    // Camera Matching 以机型分目录，先按目录名过滤，避免每次冷启动打开数千个文件夹。
+    for dir in default_dcp_search_dirs() {
+        if dir.ends_with("Camera") {
+            if let Ok(entries) = std::fs::read_dir(dir) {
+                for e in entries.flatten() {
+                    if normalize_camera_token(&e.file_name().to_string_lossy()) == target {
+                        collect_dcp_candidates(&e.path(), &target, &mut candidates, 0);
+                    }
+                }
+            }
+        } else {
             collect_dcp_candidates(&dir, &target, &mut candidates, 0);
         }
     }
-    // 优先 Adobe Standard，其次路径短者
-    candidates.sort_by_key(|p| {
-        let lower = p.to_string_lossy().to_ascii_lowercase();
-        let pref = if lower.contains("adobe standard") {
-            0usize
-        } else if lower.contains("neutral") || lower.contains("flat") {
-            1
-        } else {
-            2
-        };
-        (pref, lower.len())
+    let preferred = name.unwrap_or("Camera Standard");
+    let suffix = preferred.to_ascii_lowercase();
+    candidates.sort_by_key(|path| {
+        let stem = path
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_ascii_lowercase();
+        (!stem.ends_with(&suffix), !stem.ends_with("adobe standard"))
     });
-
+    let mut adobe = None;
     for path in candidates {
-        if let Ok(profile) = parse_dcp_file(&path) {
-            let model_norm = normalize_camera_token(&profile.unique_camera_model);
-            if model_norm == target || model_norm.contains(&target) || target.contains(&model_norm)
-            {
+        if let Ok(profile) = parse_dcp_file(&path)
+            && normalize_camera_token(&profile.unique_camera_model) == target
+        {
+            if profile.profile_name.eq_ignore_ascii_case(preferred) {
                 return Some(profile);
+            }
+            if name.is_none()
+                && adobe.is_none()
+                && profile.profile_name.eq_ignore_ascii_case("Adobe Standard")
+            {
+                adobe = Some(profile);
             }
         }
     }
-    None
+    adobe
 }
 
 fn collect_dcp_candidates(dir: &Path, target: &str, out: &mut Vec<PathBuf>, depth: usize) {
@@ -288,7 +436,7 @@ fn collect_dcp_candidates(dir: &Path, target: &str, out: &mut Vec<PathBuf>, dept
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.is_dir() {
+        if entry.file_type().is_ok_and(|ty| ty.is_dir()) {
             collect_dcp_candidates(&path, target, out, depth + 1);
         } else if path
             .extension()
@@ -308,6 +456,51 @@ fn collect_dcp_candidates(dir: &Path, target: &str, out: &mut Vec<PathBuf>, dept
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nikon_z7ii_profile_priority() {
+        assert_eq!(
+            normalize_camera_token("NIKON Z 7_2"),
+            normalize_camera_token("Z  7-2")
+        );
+        let adobe = Path::new(
+            r"C:\ProgramData\Adobe\CameraRaw\CameraProfiles\Adobe Standard\Nikon Z 7 2 Adobe Standard.dcp",
+        );
+        if adobe.exists() {
+            let p = discover_named_dcp("NIKON Z 7_2", &[], Some("Adobe Standard")).unwrap();
+            assert_eq!(p.source_path.as_deref(), Some(adobe));
+            assert!(p.hue_sat_maps.iter().all(DcpTable::valid));
+        }
+        let camera = Path::new(
+            r"C:\ProgramData\Adobe\CameraRaw\CameraProfiles\Camera\Nikon Z 7 2\Nikon Z 7 2 Camera Standard.dcp",
+        );
+        if camera.exists() {
+            let p = discover_dcp_for_camera("NIKON Z 7_2", &[]).unwrap();
+            assert_eq!(p.source_path.as_deref(), Some(camera));
+            assert_eq!(p.look_table.dims, [90, 16, 16]);
+            assert!(p.look_table.srgb);
+            assert_eq!(p.baseline_exposure_ev, Some(-0.35));
+            assert!(!p.tone_curve.is_empty());
+        }
+    }
+    #[test]
+    fn replacing_profile_preserves_only_sensor_baseline() {
+        let mut raw = RawInfo::default();
+        raw.extra
+            .insert("baseline_exposure_ev".into(), serde_json::json!(0.5));
+        raw.extra.insert("dcp_hsm1".into(), serde_json::json!({}));
+        let p = DcpProfile {
+            profile_name: "Camera Standard".into(),
+            tone_curve: vec![[0., 0.], [1., 1.]],
+            baseline_exposure_ev: Some(-0.35),
+            ..Default::default()
+        };
+        p.apply_to_raw_info(&mut raw);
+        assert!(!raw.extra.contains_key("dcp_hsm1"));
+        DcpProfile::default().apply_to_raw_info(&mut raw);
+        assert_eq!(raw.extra["baseline_exposure_ev"], 0.5);
+        assert!(!raw.extra.keys().any(|k| k.starts_with("dcp_")));
+    }
 
     fn build_synthetic_dcp() -> Vec<u8> {
         // 构造一个最小合法小端 DCP：包含 4 个标签
@@ -367,6 +560,61 @@ mod tests {
     }
 
     #[test]
+    fn baseline_and_tone_curve_enter_render_metadata() {
+        let mut buf = b"IIRC\x08\0\0\0\x02\0".to_vec();
+        for (tag, ty, count, off) in [(50730u16, 10u16, 1u32, 38u32), (50940, 11, 4, 46)] {
+            buf.extend(tag.to_le_bytes());
+            buf.extend(ty.to_le_bytes());
+            buf.extend(count.to_le_bytes());
+            buf.extend(off.to_le_bytes());
+        }
+        buf.extend(0u32.to_le_bytes());
+        buf.extend((-1i32).to_le_bytes());
+        buf.extend(2i32.to_le_bytes());
+        for n in [0f32, 0., 1., 0.75] {
+            buf.extend(n.to_le_bytes());
+        }
+        let mut info = RawInfo::default();
+        parse_dcp_bytes(&buf).unwrap().apply_to_raw_info(&mut info);
+        assert_eq!(info.extra["dcp_baseline_exposure_ev"], -0.5);
+        assert_eq!(info.extra["dcp_tone_curve"][1][1], 0.75);
+    }
+
+    #[test]
+    fn hsv_tables_preserve_axis_order_and_encoding() {
+        let mut buf = b"IIRC\x08\0\0\0\x07\0".to_vec();
+        for (tag, ty, count, off) in [
+            (50937u16, 4u16, 3u32, 98u32),
+            (50938, 11, 6, 110),
+            (50939, 11, 6, 134),
+            (50981, 4, 3, 98),
+            (50982, 11, 6, 158),
+            (51107, 4, 1, 0),
+            (51108, 4, 1, 1),
+        ] {
+            buf.extend(tag.to_le_bytes());
+            buf.extend(ty.to_le_bytes());
+            buf.extend(count.to_le_bytes());
+            buf.extend(off.to_le_bytes());
+        }
+        for value in [0u32, 1, 2, 1] {
+            buf.extend(value.to_le_bytes());
+        }
+        for hue in [-2f32, 2., 4.] {
+            for x in [0., 1., 1., hue, 1.2, 0.9] {
+                buf.extend(x.to_le_bytes());
+            }
+        }
+        let profile = parse_dcp_bytes(&buf).unwrap();
+        assert_eq!(profile.hue_sat_maps[0].data[1], [-2., 1.2, 0.9]);
+        assert_eq!(profile.hue_sat_maps[1].data[1], [2., 1.2, 0.9]);
+        assert!(!profile.hue_sat_maps[0].srgb);
+        assert_eq!(profile.look_table.dims, [1, 2, 1]);
+        assert_eq!(profile.look_table.data[1], [4., 1.2, 0.9]);
+        assert!(profile.look_table.srgb);
+    }
+
+    #[test]
     fn parses_synthetic_dcp_and_applies_to_raw_info() {
         let bytes = build_synthetic_dcp();
         let dcp = parse_dcp_bytes(&bytes).expect("应成功解析合成 DCP");
@@ -391,6 +639,10 @@ mod tests {
             assert!(dcp.color_matrix_2.is_some());
             assert!(dcp.forward_matrix_1.is_some());
             assert!(!dcp.profile_name.is_empty());
+            if dcp.profile_name == "Adobe Standard" {
+                assert!(dcp.hue_sat_maps.iter().all(DcpTable::valid));
+                assert!(dcp.look_table.valid());
+            }
         }
     }
 }

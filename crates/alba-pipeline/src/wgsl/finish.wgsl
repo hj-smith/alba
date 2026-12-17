@@ -1,6 +1,6 @@
 // ABI 由 Finish::pack 填充。底图、外观表和显示表驻留显存。
 @group(0) @binding(0) var<storage,read> scene: array<vec4f>;
-@group(0) @binding(1) var<storage,read_write> output_rgb: array<vec4f>;
+@group(0) @binding(1) var<storage,read_write> output_rgb: array<u32>;
 @group(0) @binding(2) var<uniform> u: array<vec4f,42>;
 @group(0) @binding(3) var<storage,read> points: array<vec2f>;
 @group(0) @binding(4) var<storage,read> look: array<vec4f>;
@@ -11,14 +11,9 @@ fn mat(k:u32) -> mat3x3f {
 }
 
 fn curve(start:u32, count:u32, x:f32) -> f32 {
-    var a=points[start];
-    if x<a.x { return x+a.y-a.x; }
-    for(var i=1u;i<count;i++){
-        let b=points[start+i];
-        if x<b.x { return a.y+(b.y-a.y)*(x-a.x)/(b.x-a.x); }
-        a=b;
-    }
-    return x+a.y-a.x;
+    let t=saturate(x)*f32(count-1);
+    let i=min(u32(t),count-2);
+    return mix(points[start+i].y,points[start+i+1].y,t-f32(i))+(x-saturate(x));
 }
 
 fn agx(rgb:vec3f) -> vec3f {
@@ -112,7 +107,7 @@ fn finish(@builtin(global_invocation_id) gid:vec3u) {
     let ev=u[1].x*(l-0.5)*2.0+u[1].y*l*l+u[1].z*(1.0-l)*(1.0-l)+u[1].w*l*l*l*l;
     v=v*exp2(ev)+u[2].x*0.04*(1.0-l);
     let gray=vec3f(dot(v,luma));
-    let sat=1.0+u[2].y+u[2].z*(1.0-saturate(max(v.x,max(v.y,v.z))-min(v.x,min(v.y,v.z))));
+    let sat=max(1.0+u[2].y,0.0)*(1.0+u[2].z*(1.0-saturate(max(v.x,max(v.y,v.z))-min(v.x,min(v.y,v.z)))));
     v=gray+(v-gray)*sat;
     var start=0u;
     for(var k=0u;k<4u;k++){
@@ -141,5 +136,16 @@ fn finish(@builtin(global_invocation_id) gid:vec3u) {
     }
     if u[16].w>0.0 {v=tetra(encode(v,0),u32(u[16].w),true);}
     else {v=encode(mat(38)*v,0);}
-    output_rgb[index]=vec4f(saturate(v),1.0);
+    if u[2].y<=-1.0 { v=vec3f(dot(saturate(v),vec3f(0.2126,0.7152,0.0722))); }
+    let rgb=saturate(v);
+    if arrayLength(&output_rgb)==arrayLength(&scene) {
+        let c=vec3u(rgb*255.0+0.5);
+        output_rgb[index]=c.x|(c.y<<8u)|(c.z<<16u)|0xff000000u;
+    } else {
+        let c=bitcast<vec4u>(vec4f(rgb,1.0));
+        output_rgb[index*4u]=c.x;
+        output_rgb[index*4u+1u]=c.y;
+        output_rgb[index*4u+2u]=c.z;
+        output_rgb[index*4u+3u]=c.w;
+    }
 }

@@ -49,7 +49,7 @@ impl<'a> Finish<'a> {
         let centers = [28., 55., 100., 145., 195., 260., 300., 340.];
         for (i, b) in g.hsl.iter().enumerate() {
             p.u[4 + i] = [
-                b.hue_shift_deg.to_radians(),
+                b.hue_shift_deg.clamp(-30., 30.).to_radians(),
                 b.chroma * 0.01,
                 b.lightness * 0.002,
                 centers[i],
@@ -106,10 +106,10 @@ impl<'a> Finish<'a> {
         p.mat(38, matrix::srgb());
         let c = &g.tone_curve;
         for (k, pts) in [&c.luma, &c.red, &c.green, &c.blue].into_iter().enumerate() {
-            p.u[41][k] = pts.len() as f32;
-            let start = p.points.len();
-            p.points.extend_from_slice(pts);
-            p.points[start..].sort_by(|a, b| a[0].total_cmp(&b[0]));
+            if !pts.is_empty() && pts.as_slice() != [[0., 0.], [1., 1.]] {
+                p.u[41][k] = 256.;
+                bake_curve(pts, &mut p.points);
+            }
         }
         p
     }
@@ -121,7 +121,34 @@ impl<'a> Finish<'a> {
             .map(|v| self.pixel(&p, Vec3::from_slice(v)).extend(1.).to_array())
             .collect()
     }
-    fn pixel(&self, p: &Packed, v: Vec3) -> Vec3 {
+    /// 场景线性 Rec.2020，保留负噪点及白点以上的曲线延展，不做显示编码。
+    pub fn apply_creative_grade_linear(&self, rgb: &mut [f32]) {
+        let p = self.pack();
+        // 内置黑白表带 1% 蓝色调，HDR 全强度黑白输出须落在精确灰轴。
+        let mono = self.strength >= 1.
+            && self.look.is_some_and(|c| {
+                c.values
+                    .iter()
+                    .all(|v| (v.x - v.y).abs() < 1e-6 && (v.x - v.z).abs() < 0.015)
+            });
+        rgb.par_chunks_exact_mut(3).for_each(|pixel| {
+            let mut v = Self::creative_tone(&p, Vec3::from_slice(pixel));
+            if p.u[16][2] > 0. {
+                v = grade(&p, v);
+            }
+            if let Some(cube) = self.look
+                && self.strength > 0.
+            {
+                let scale = v.max_element().max(1.);
+                v = cube.apply(v / scale, self.strength) * scale;
+            }
+            if mono || p.u[2][1] <= -1. {
+                v = Vec3::splat(v.dot(vec3(0.2627002, 0.67799807, 0.059301715)));
+            }
+            pixel.copy_from_slice(&v.to_array());
+        });
+    }
+    fn creative_tone(p: &Packed, v: Vec3) -> Vec3 {
         let u = &p.u;
         let luma = vec3(0.2627002, 0.67799807, 0.059301715);
         let mut v = v * p.v(0) * u[0][3];
@@ -132,7 +159,8 @@ impl<'a> Finish<'a> {
             contrast * (l - 0.5) * 2. + hi * l * l + sh * (1. - l) * (1. - l) + white * l.powi(4);
         v = v * ev.exp2() + Vec3::splat(u[2][0] * 0.04 * (1. - l));
         let y = v.dot(luma);
-        let sat = 1. + u[2][1] + u[2][2] * (1. - (v.max_element() - v.min_element()).clamp(0., 1.));
+        let sat = (1. + u[2][1]).max(0.)
+            * (1. + u[2][2] * (1. - (v.max_element() - v.min_element()).clamp(0., 1.)));
         v = Vec3::splat(y) + (v - Vec3::splat(y)) * sat;
         let mut off = 0;
         for k in 0..4 {
@@ -148,7 +176,13 @@ impl<'a> Finish<'a> {
                 off += n;
             }
         }
-        v = match u[2][3] as u32 {
+        v
+    }
+    // SDR 与既有 WGSL 同序，色轮权重按映射后的明度计算。
+    fn pixel(&self, p: &Packed, v: Vec3) -> Vec3 {
+        let u = &p.u;
+        let v = Self::creative_tone(p, v);
+        let mut v = match u[2][3] as u32 {
             1 => tonemap::agx(v),
             2 => tonemap::sigmoid(v),
             3 => v.map(|x| x.max(0.) / (1. + x.max(0.))),
@@ -165,7 +199,12 @@ impl<'a> Finish<'a> {
         } else {
             (matrix::srgb() * v).map(encode_srgb)
         };
-        encoded.clamp(Vec3::ZERO, Vec3::ONE)
+        let encoded = encoded.clamp(Vec3::ZERO, Vec3::ONE);
+        if u[2][1] <= -1. {
+            Vec3::splat(encoded.dot(vec3(0.2126, 0.7152, 0.0722)))
+        } else {
+            encoded
+        }
     }
 }
 pub(crate) struct Packed {
@@ -182,18 +221,70 @@ impl Packed {
         Vec3::from_slice(&self.u[i])
     }
 }
-fn curve(pts: &[[f32; 2]], x: f32) -> f32 {
-    let mut a = pts[0];
-    if x < a[0] {
-        return x + a[1] - a[0];
-    }
-    for &b in &pts[1..] {
-        if x < b[0] {
-            return a[1] + (b[1] - a[1]) * (x - a[0]) / (b[0] - a[0]);
+// 画布 toneCurveMath.ts 使用相同的单调 Hermite 切线与 256 级量化。
+fn bake_curve(points: &[[f32; 2]], out: &mut Vec<[f32; 2]>) {
+    let mut p: Vec<_> = points.iter().map(|v| v.map(f64::from)).collect();
+    p.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    let n = p.len();
+    let h: Vec<_> = p
+        .windows(2)
+        .map(|v| (v[1][0] - v[0][0]).max(1e-5))
+        .collect();
+    let d: Vec<_> = p
+        .windows(2)
+        .zip(&h)
+        .map(|(v, h)| (v[1][1] - v[0][1]) / h)
+        .collect();
+    let mut m = vec![0.; n];
+    if n > 1 {
+        m[0] = d[0];
+        m[n - 1] = d[n - 2];
+        for i in 1..n - 1 {
+            if d[i - 1] * d[i] > 0. {
+                let a = 2. * h[i] + h[i - 1];
+                let b = h[i] + 2. * h[i - 1];
+                m[i] = (a + b) / (a / d[i - 1] + b / d[i]);
+            }
         }
-        a = b
+        for i in 0..n - 1 {
+            if d[i].abs() < 1e-6 {
+                m[i] = 0.;
+                m[i + 1] = 0.;
+            } else {
+                let norm = (m[i] / d[i]).hypot(m[i + 1] / d[i]);
+                if norm > 3. {
+                    m[i] *= 3. / norm;
+                    m[i + 1] *= 3. / norm;
+                }
+            }
+        }
     }
-    x + a[1] - a[0]
+    for j in 0..256 {
+        let x = j as f64 / 255.;
+        let y = if x <= p[0][0] {
+            p[0][1]
+        } else if x >= p[n - 1][0] {
+            p[n - 1][1]
+        } else {
+            let i = p.partition_point(|v| v[0] < x) - 1;
+            let t = (x - p[i][0]) / h[i];
+            // 与画布按相同运算顺序求值，避免恰落在 RGBA8 半码值时舍入相反。
+            let t2 = t * t;
+            let t3 = t2 * t;
+            (2. * t3 - 3. * t2 + 1.) * p[i][1]
+                + (t3 - 2. * t2 + t) * h[i] * m[i]
+                + (-2. * t3 + 3. * t2) * p[i + 1][1]
+                + (t3 - t2) * h[i] * m[i + 1]
+        };
+        out.push([x as f32, (y.clamp(0., 1.) * 255.).round() as f32 / 255.]);
+    }
+}
+
+fn curve(pts: &[[f32; 2]], x: f32) -> f32 {
+    let t = x.clamp(0., 1.) * 255.;
+    let i = (t as usize).min(254);
+    let a = pts[i][1];
+    a + (t - i as f32) * (pts[i + 1][1] - a) + (x - x.clamp(0., 1.))
 }
 fn smooth(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0., 1.);

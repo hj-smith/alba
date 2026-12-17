@@ -40,8 +40,9 @@ pub use config::{
 pub use error::{LlmError, Result};
 pub use provider::{LlmProvider, build_provider};
 pub use providers::executor::{
-    CREATE_NO_WINDOW, ExecutorProbe, ExecutorProvider, McpConnection, McpTransport,
-    detect_executors, find_executor_binary,
+    CREATE_NO_WINDOW, CodexImageGenRequest, CodexImageGenResponse, ExecutorProbe, ExecutorProvider,
+    McpConnection, McpTransport, detect_executors, find_executor_binary,
+    model_supports_image_generation, resolve_codex_image_model,
 };
 pub use providers::http::{HttpProvider, OpenAiFlavor};
 pub use types::{

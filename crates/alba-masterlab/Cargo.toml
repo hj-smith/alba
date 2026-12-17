@@ -1,0 +1,27 @@
+[package]
+name = "alba-masterlab"
+description = "Alba（晨曦）L3 大师实验室：光学胶片显影、逆向调色、组图策展、Ultra HDR 增益图与热文件夹暗房"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[package.metadata.alba]
+layer = 3
+
+[dependencies]
+alba-model.workspace = true
+alba-color.workspace = true
+alba-pipeline.workspace = true
+little_exif.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+glam.workspace = true
+rayon.workspace = true
+image.workspace = true
+zune-jpeg.workspace = true
+tempfile.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+jpeg-decoder.workspace = true

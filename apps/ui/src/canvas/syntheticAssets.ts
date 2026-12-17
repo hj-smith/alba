@@ -8,9 +8,33 @@ export interface GeneratedScene {
   smallPixels: Uint8ClampedArray;
   smallWidth: number;
   smallHeight: number;
+  /** 内容代次标识，防止等尺寸新旧代理缩略图串缓存 */
+  sceneRevision: string;
+  /** 可选：真 Scene-Linear Rec.2020 RGBA16F 线性代理数据（零二次色调映射） */
+  isLinearRec2020?: boolean;
+  linearRgba16f?: Uint16Array;
 }
 
+let sceneRevisionCounter = 0;
+
+function fnv1aHashSample(pixels: Uint8ClampedArray): string {
+  let h = 2166136261 >>> 0;
+  const step = Math.max(4, Math.floor(pixels.length / 512) * 4);
+  for (let i = 0; i < pixels.length; i += step) {
+    h ^= pixels[i];
+    h = Math.imul(h, 16777619) >>> 0;
+    h ^= pixels[i + 1];
+    h = Math.imul(h, 16777619) >>> 0;
+    h ^= pixels[i + 2];
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h.toString(16);
+}
+
+export const MAX_LINEAR_F16_SCENES = 8;
+const MAX_CACHED_IMAGE_SCENES = 64;
 const sceneCache = new Map<string, GeneratedScene>();
+const imageSceneKeys = new Set<string>();
 
 /**
  * 生成高保真合成摄影测试样片（模拟 45MP NEF / 100MP DNG 线性代理纹理）：
@@ -118,25 +142,36 @@ export function getOrCreateScene(
     ctx.fillStyle = mGrad;
     ctx.fill();
 
-    // 阳坡与阴坡细粒度山脊纹理（供 Z 键 100% 放大镜观察锐度）
+    // 柔和雪线光影与大气层次过渡（无生硬折线，适合真实 AgX/细节/放大镜检视）
     if (snowLine !== undefined) {
       ctx.save();
       ctx.clip();
-      for (let i = 0; i < pts.length - 1; i += 2) {
+      const ridgeGlow = ctx.createLinearGradient(0, baseY - amp * 1.9, 0, snowLine + 90);
+      ridgeGlow.addColorStop(0.0, "rgba(255, 245, 224, 0.52)");
+      ridgeGlow.addColorStop(0.38, "rgba(232, 206, 178, 0.22)");
+      ridgeGlow.addColorStop(0.75, "rgba(56, 82, 118, 0.14)");
+      ridgeGlow.addColorStop(1.0, "rgba(18, 28, 46, 0.0)");
+      ctx.fillStyle = ridgeGlow;
+      ctx.fillRect(0, baseY - amp * 2.2, width, height);
+
+      // 细腻山脊向阳金边轮廓线
+      ctx.strokeStyle = "rgba(255, 238, 206, 0.38)";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      for (let i = 0; i < pts.length; i++) {
         const [x, y] = pts[i];
-        if (y < snowLine) {
-          const slope = pts[i + 1][1] - y;
-          ctx.strokeStyle =
-            slope < 0
-              ? "rgba(255, 240, 212, 0.55)"
-              : "rgba(56, 86, 128, 0.45)";
-          ctx.lineWidth = 2;
-          ctx.beginPath();
-          ctx.moveTo(x, y);
-          ctx.lineTo(x + (slope < 0 ? 18 : -16), y + 85);
-          ctx.stroke();
-        }
+        if (i === 0) ctx.moveTo(x, y + 1);
+        else ctx.lineTo(x, y + 1);
       }
+      ctx.stroke();
+
+      // 柔和山谷薄雾带
+      const valleyMist = ctx.createLinearGradient(0, baseY - 24, 0, baseY + 120);
+      valleyMist.addColorStop(0.0, "rgba(195, 210, 228, 0.0)");
+      valleyMist.addColorStop(0.55, "rgba(195, 210, 228, 0.16)");
+      valleyMist.addColorStop(1.0, "rgba(16, 22, 34, 0.0)");
+      ctx.fillStyle = valleyMist;
+      ctx.fillRect(0, baseY - 24, width, 150);
       ctx.restore();
     }
   };
@@ -277,6 +312,7 @@ export function getOrCreateScene(
     smallPixels,
     smallWidth,
     smallHeight,
+    sceneRevision: `syn-${sceneKind}-${width}x${height}-${fnv1aHashSample(smallPixels)}`,
   };
   sceneCache.set(key, scene);
   return scene;
@@ -287,13 +323,18 @@ export function getOrCreateScene(
  */
 export async function loadImageUrlAsScene(url: string): Promise<GeneratedScene> {
   const cached = sceneCache.get(url);
-  if (cached) return cached;
+  if (cached) {
+    // LRU 刷新访问顺序
+    sceneCache.delete(url);
+    sceneCache.set(url, cached);
+    return cached;
+  }
 
   const img = await new Promise<HTMLImageElement>((resolve, reject) => {
     const el = new Image();
     el.crossOrigin = "anonymous";
     el.onload = () => resolve(el);
-    el.onerror = () => reject(new Error("加载本地图像失败"));
+    el.onerror = () => reject(new Error("加载本地图片失败"));
     el.src = url;
   });
 
@@ -325,8 +366,19 @@ export async function loadImageUrlAsScene(url: string): Promise<GeneratedScene> 
     smallPixels,
     smallWidth,
     smallHeight,
+    sceneRevision: `img-${++sceneRevisionCounter}-${width}x${height}-${fnv1aHashSample(smallPixels)}`,
   };
   sceneCache.set(url, scene);
+  imageSceneKeys.add(url);
+  if (imageSceneKeys.size > MAX_CACHED_IMAGE_SCENES) {
+    for (const k of sceneCache.keys()) {
+      if (imageSceneKeys.size <= MAX_CACHED_IMAGE_SCENES) break;
+      if (imageSceneKeys.has(k)) {
+        sceneCache.delete(k);
+        imageSceneKeys.delete(k);
+      }
+    }
+  }
   return scene;
 }
 

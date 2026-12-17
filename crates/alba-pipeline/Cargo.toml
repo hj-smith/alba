@@ -14,6 +14,6 @@ alba-color.workspace=true
 wgpu.workspace=true
 pollster.workspace=true
 bytemuck.workspace=true
-[dev-dependencies]
 serde_json.workspace=true
+[dev-dependencies]
 naga.workspace=true

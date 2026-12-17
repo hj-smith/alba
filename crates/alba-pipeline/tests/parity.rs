@@ -37,9 +37,16 @@ fn raw_to_display() {
         }),
         gain(),
     ];
-    for (index, colors) in [[0, 1, 1, 2], [1, 2, 0, 1], [2, 1, 1, 0], [1, 0, 2, 1]]
-        .into_iter()
-        .enumerate()
+    for (index, colors) in [
+        [0, 1, 1, 2],
+        [1, 2, 0, 1],
+        [2, 1, 1, 0],
+        [1, 0, 2, 1],
+        [0, 1, 1, 2],
+        [0, 1, 1, 2],
+    ]
+    .into_iter()
+    .enumerate()
     {
         let info = RawInfo {
             width: w,
@@ -59,24 +66,70 @@ fn raw_to_display() {
                 let x = i % w;
                 let y = i / w;
                 let c = colors[(x % 2 + 2 * (y % 2)) as usize];
+                if index == 5 {
+                    // 同一条斜山脊两侧分别覆盖亮蓝天、天光阴影和黄绿纹理。
+                    let pixel = if y < 36 + x / 5 {
+                        [0.12, 0.22, 0.46]
+                    } else if x < 128 {
+                        [0.026, 0.033, 0.052]
+                    } else {
+                        [0.18 + 0.05 * (x as f32 * 0.1).sin(), 0.19, 0.09]
+                    };
+                    return (510. + 14990. * pixel[c as usize] + ((x + 7 * y) % 23) as f32) as u16;
+                }
                 let l = (x as f32 / 256.).powf(2.) * 1.72 + 0.012 * (y as f32 * 0.4).sin();
                 (510. + 14990. * l * [1., 0.6, 0.39][c as usize]).clamp(0., 15500.) as u16
             })
             .collect();
+        let mut info = info;
+        if index == 1 || index == 5 {
+            info.extra
+                .insert("dcp_baseline_exposure_ev".into(), serde_json::json!(0.45));
+            info.extra.insert(
+                "dcp_tone_curve".into(),
+                serde_json::json!([[0., 0.], [0.18, 0.24], [0.71, 0.82], [1., 1.]]),
+            );
+        }
+        if index == 5 {
+            info.extra
+                .insert("dcp_camera_render".into(), serde_json::json!(true));
+        }
+        if index >= 4 {
+            info.model = "NIKON Z 7_2".into();
+            info.lens = Some("NIKKOR Z 24-120mm f/4 S".into());
+            info.focal_length_mm = Some(24.);
+            info.f_number = Some(4.);
+            info.extra.insert("dcp_look".into(),serde_json::json!({"dims":[2,2,2],"srgb":true,"data":[[0,1,1],[2,1.1,1],[0,1,1],[-2,1,1],[0,1,1],[4,1.1,1],[0,1,1],[-4,1,1]]}));
+            info.extra
+                .insert("capture_compensation_ev".into(), serde_json::json!(0.36));
+        }
         let frame = SensorFrame { info, data };
         let mut g = params();
+        if index >= 4 {
+            g.lens_correction = true;
+        }
         g.highlight_reconstruction = index != 3;
+        let ops = if index >= 4 { &[][..] } else { &ops[..] };
         let neutral = vec3(0.78, 1., 0.65);
         for half in [false, true] {
-            let cpu = alba_pipeline::develop(&frame, &g, 5400., neutral, &ops, half).unwrap();
+            let cpu = alba_pipeline::develop(&frame, &g, 5400., neutral, ops, half).unwrap();
             let input: Vec<_> = cpu.iter().map(|v| v.extend(1.).to_array()).collect();
             let expected = Finish::new(&g).cpu(&input);
-            let buf = raw.develop(&frame, &g, 5400., neutral, &ops, half).unwrap();
+            let buf = raw.develop(&frame, &g, 5400., neutral, ops, half).unwrap();
             let mut stage = gpu.cache_buffer(&buf, None, None).unwrap();
             stage.dispatch(&g, Vec3::ONE, 1.).unwrap();
             let out = stage.read().unwrap();
             print!("raw {index} half={half} ");
             compare(&expected, &out, false);
+            if index == 5 {
+                gpu.render_rgba8(&buf, None, &g, 1., |packed| {
+                    assert_eq!(packed.len(), out.len());
+                    for (pixel, rgb) in packed.iter().zip(&out) {
+                        assert_eq!(*pixel, rgb.map(|x| (x * 255. + 0.5) as u8));
+                    }
+                })
+                .unwrap();
+            }
         }
     }
 }
@@ -291,7 +344,7 @@ fn compare(a: &[[f32; 4]], b: &[[f32; 4]], p3: bool) {
         d.len(),
         d.iter().filter(|&&x| x > 1. / 255.).count()
     );
-    assert!(p <= 1. / 255. && max <= 2. / 255.);
+    assert!(p <= 1. / 255. && max <= 1. / 255.);
 }
 #[test]
 fn all_pixels() {
@@ -394,5 +447,205 @@ fn timings() {
             ms[94],
             (read[4] + read[5]) / 2.
         );
+    }
+}
+
+/// 将画布的实际函数挂到测试计算入口，绕开显示器色管和 8 位交换链。
+#[test]
+fn canvas_cpu_dx12() {
+    use wgpu::{BufferUsages as Usage, util::DeviceExt};
+    let gpu = Gpu::new().unwrap();
+    let dev = &gpu.device;
+    let source = concat!(
+        include_str!("../../../apps/ui/shaders/alba_develop.wgsl"),
+        r#"
+@group(0) @binding(6) var<storage,read> test_input:array<vec4f>;
+@group(0) @binding(7) var<storage,read_write> test_output:array<vec4f>;
+@compute @workgroup_size(64)
+fn canvas_test(@builtin(global_invocation_id) id:vec3u){
+    var v=global_tone(test_input[id.x].xyz);
+    if u.homog_r2.w>0.5 {v=apply_tone_curve(v);}
+    test_output[id.x]=vec4f(encode_output(apply_look(v)),1.0);
+}"#
+    );
+    let module = dev.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: None,
+        source: wgpu::ShaderSource::Wgsl(source.into()),
+    });
+    let pipeline = dev.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: None,
+        layout: None,
+        module: &module,
+        entry_point: Some("canvas_test"),
+        compilation_options: Default::default(),
+        cache: None,
+    });
+    let mut input = chart(8192);
+    input[0] = [0.18, 0.18, 0.18, 1.];
+    let buffer = |contents: &[u8], usage| {
+        dev.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: None,
+            contents,
+            usage,
+        })
+    };
+    let src = buffer(bytemuck::cast_slice(&input), Usage::STORAGE);
+    let dst = buffer(
+        bytemuck::cast_slice(&input),
+        Usage::STORAGE | Usage::COPY_SRC,
+    );
+    let look = alba_color::lut::builtin_lut("alpine-dawn").unwrap();
+    let texture = |dimension, width, height, depth, data: &[u8]| {
+        dev.create_texture_with_data(
+            &gpu.queue,
+            &wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
+                label: None,
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: depth,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+            wgpu::util::TextureDataOrder::default(),
+            data,
+        )
+        .create_view(&Default::default())
+    };
+    let lut_bytes: Vec<_> = look
+        .values
+        .iter()
+        .flat_map(|v| v.extend(1.).to_array().map(|x| (x * 255.).round() as u8))
+        .collect();
+    let lut = texture(wgpu::TextureDimension::D3, 17, 17, 17, &lut_bytes);
+    // 直线的两端切线均等于斜率，依照画布 Hermite 基函数的求值顺序生成 RGBA8。
+    let curves: Vec<_> = (0..256)
+        .flat_map(|i| {
+            [0.75, 0.875, 0.625, 0.5].map(|s| {
+                let t = i as f64 / 255.;
+                let a = t * t;
+                let b = a * t;
+                let y = (b - 2. * a + t) * s + (-2. * b + 3. * a) * s + (b - a) * s;
+                (y * 255.).round() as u8
+            })
+        })
+        .collect();
+    let curve = texture(wgpu::TextureDimension::D2, 256, 1, 1, &curves);
+    let mut stage = gpu.cache(&input, Some(&look), None).unwrap();
+    for (mode, mapper) in [
+        ToneMapper::Agx,
+        ToneMapper::Sigmoid,
+        ToneMapper::Filmic,
+        ToneMapper::Neutral,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for style in 0..3 {
+            let mut g = if style == 0 {
+                GlobalWhiteboxParams::default()
+            } else {
+                params()
+            };
+            if style == 2 {
+                g.saturation = -100.;
+            }
+            g.tone_mapper = mapper.clone();
+            g.tone_curve = Default::default();
+            let strength = if style == 0 { 0. } else { 0.7 };
+            if style != 0 {
+                g.tone_curve.red = vec![[0., 0.], [1., 0.75]];
+                g.tone_curve.green = vec![[0., 0.], [1., 0.875]];
+                g.tone_curve.blue = vec![[0., 0.], [1., 0.625]];
+                g.tone_curve.luma = vec![[0., 0.], [1., 0.5]];
+            }
+            let mut u = [0f32; 112];
+            u[..12].copy_from_slice(&[
+                g.exposure_ev,
+                g.contrast,
+                g.highlights,
+                g.shadows,
+                g.whites,
+                g.blacks,
+                0.,
+                0.,
+                g.vibrance,
+                g.saturation,
+                strength,
+                mode as f32,
+            ]);
+            for (i, b) in g.hsl.iter().enumerate() {
+                u[64 + i * 4..67 + i * 4].copy_from_slice(&[
+                    b.hue_shift_deg / 30.,
+                    b.chroma / 100.,
+                    b.lightness / 100.,
+                ]);
+            }
+            let grade = &g.color_grading;
+            for (i, w) in [
+                &grade.shadows,
+                &grade.midtones,
+                &grade.highlights,
+                &grade.global,
+            ]
+            .iter()
+            .enumerate()
+            {
+                u[96 + i * 4..99 + i * 4].copy_from_slice(&[
+                    w.hue_deg.to_radians(),
+                    w.chroma / 100.,
+                    w.luminance / 100.,
+                ]);
+            }
+            u[63] = f32::from(style != 0);
+            u[99] = grade.balance / 100.;
+            u[103] = grade.blending / 100.;
+            u[107] = f32::from(style != 0);
+            u[111] = u[107];
+            let uniform = buffer(bytemuck::cast_slice(&u), Usage::UNIFORM);
+            let group = dev.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: None,
+                layout: &pipeline.get_bind_group_layout(0),
+                entries: &[
+                    (0, uniform.as_entire_binding()),
+                    (3, wgpu::BindingResource::TextureView(&lut)),
+                    (4, wgpu::BindingResource::TextureView(&curve)),
+                    (6, src.as_entire_binding()),
+                    (7, dst.as_entire_binding()),
+                ]
+                .map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource }),
+            });
+            let mut encoder = dev.create_command_encoder(&Default::default());
+            {
+                let mut pass = encoder.begin_compute_pass(&Default::default());
+                pass.set_pipeline(&pipeline);
+                pass.set_bind_group(0, &group, &[]);
+                pass.dispatch_workgroups(input.len() as u32 / 64, 1, 1);
+            }
+            gpu.queue.submit([encoder.finish()]);
+            let canvas = gpu.read_buffer(&dst).unwrap();
+            let mut finish = Finish::new(&g);
+            finish.look = Some(&look);
+            finish.strength = strength;
+            let cpu = finish.cpu(&input);
+            stage.dispatch(&g, Vec3::ONE, strength).unwrap();
+            let dx = stage.read().unwrap();
+            if style == 2 {
+                for v in canvas.iter().chain(&cpu).chain(&dx) {
+                    assert!(v[0] == v[1] && v[1] == v[2]);
+                }
+            }
+            if style == 0 && mode < 2 {
+                assert!((canvas[0][0] - 0.46).abs() < 0.002);
+            }
+            compare(&cpu, &canvas, false);
+            compare(&cpu, &dx, false);
+        }
     }
 }

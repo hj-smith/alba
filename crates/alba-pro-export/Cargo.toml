@@ -1,0 +1,27 @@
+[package]
+name = "alba-pro-export"
+description = "Alba（晨曦）L3 专业出版与 VFX 导出：16 位 PSD（洁净室实现，内嵌 ICC）、AVIF（纯 Rust rav1e，sRGB / Display P3 / BT.2020 PQ / HLG）、OpenEXR 16F/32F 场景线性。"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[package.metadata.alba]
+layer = 3
+
+[dependencies]
+alba-model.workspace = true
+alba-color.workspace = true
+rayon.workspace = true
+exr.workspace = true
+rav1e.workspace = true
+avif-serialize.workspace = true
+serde.workspace = true
+tempfile.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+alba-merge.workspace = true
+
+[lints]
+workspace = true

@@ -98,10 +98,36 @@ impl Endian {
     }
 }
 
-fn read_exact_at(file: &mut File, offset: u64, buf: &mut [u8], path: &Path) -> Result<()> {
-    file.seek(SeekFrom::Start(offset))
-        .map_err(|e| AlbaError::io(path, e))?;
-    file.read_exact(buf).map_err(|e| AlbaError::io(path, e))?;
+// 目录扫描、EXIF 与标识使用同一份头部，避免每个 TIFF 项都走一次 SMB。
+struct PreviewReader {
+    file: File,
+    head: Vec<u8>,
+    len: u64,
+}
+
+impl PreviewReader {
+    fn open(path: &Path) -> Result<Self> {
+        let mut file = File::open(path).map_err(|e| AlbaError::io(path, e))?;
+        let len = file.metadata().map_err(|e| AlbaError::io(path, e))?.len();
+        let mut head = vec![0; len.min(512 * 1024) as usize];
+        file.read_exact(&mut head)
+            .map_err(|e| AlbaError::io(path, e))?;
+        Ok(Self { file, head, len })
+    }
+}
+
+fn read_exact_at(file: &mut PreviewReader, offset: u64, buf: &mut [u8], path: &Path) -> Result<()> {
+    let start = offset as usize;
+    let cached = buf.len().min(file.head.len().saturating_sub(start));
+    if cached > 0 {
+        buf[..cached].copy_from_slice(&file.head[start..start + cached]);
+    }
+    if cached < buf.len() {
+        file.file
+            .seek(SeekFrom::Start(offset + cached as u64))
+            .and_then(|_| file.file.read_exact(&mut buf[cached..]))
+            .map_err(|e| AlbaError::io(path, e))?;
+    }
     Ok(())
 }
 
@@ -116,7 +142,7 @@ fn type_size(ty: u16) -> u64 {
 }
 
 struct TiffCtx<'a> {
-    file: &'a mut File,
+    file: &'a mut PreviewReader,
     endian: Endian,
     bigtiff: bool,
     file_len: u64,
@@ -224,7 +250,7 @@ fn probe_jpeg_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
 }
 
 fn probe_jpeg_dims_from_file(
-    file: &mut File,
+    file: &mut PreviewReader,
     offset: u64,
     length: u64,
     path: &Path,
@@ -243,7 +269,11 @@ fn probe_jpeg_dims_from_file(
     probe_jpeg_dimensions(&buf)
 }
 
-fn scan_tiff_ifds(file: &mut File, file_len: u64, path: &Path) -> Result<Vec<JpegCandidate>> {
+fn scan_tiff_ifds(
+    file: &mut PreviewReader,
+    file_len: u64,
+    path: &Path,
+) -> Result<Vec<JpegCandidate>> {
     if file_len < 16 {
         return Err(AlbaError::Decode(format!(
             "文件过小，不是合法 TIFF/RAW：{}",
@@ -443,16 +473,38 @@ pub fn extract_embedded_preview(
     path: &Path,
     preference: PreviewPreference,
 ) -> Result<EmbeddedPreview> {
-    let mut file = File::open(path).map_err(|e| AlbaError::io(path, e))?;
-    let file_len = file.metadata().map_err(|e| AlbaError::io(path, e))?.len();
+    extract(&mut PreviewReader::open(path)?, path, preference)
+}
 
+pub(crate) fn analysis_input(
+    path: &Path,
+    preference: PreviewPreference,
+) -> Result<(EmbeddedPreview, ExifSummary, alba_model::AssetId)> {
+    let mut reader = PreviewReader::open(path)?;
+    let preview = extract(&mut reader, path, preference)?;
+    let mut hash = blake3::Hasher::new();
+    hash.update(&reader.len.to_le_bytes());
+    hash.update(&reader.head[..reader.head.len().min(64 * 1024)]);
+    Ok((
+        preview,
+        parse_exif(reader.head, path),
+        alba_model::AssetId::from_hash(hash.finalize()),
+    ))
+}
+
+fn extract(
+    file: &mut PreviewReader,
+    path: &Path,
+    preference: PreviewPreference,
+) -> Result<EmbeddedPreview> {
+    let file_len = file.len;
     // 若本身就是 JPEG，直接读入（方便单测或混合目录）
     if file_len >= 4 {
         let mut sig = [0u8; 2];
-        read_exact_at(&mut file, 0, &mut sig, path)?;
+        read_exact_at(file, 0, &mut sig, path)?;
         if sig == [0xFF, 0xD8] {
             let mut jpeg = vec![0u8; file_len as usize];
-            read_exact_at(&mut file, 0, &mut jpeg, path)?;
+            read_exact_at(file, 0, &mut jpeg, path)?;
             let (w, h) = probe_jpeg_dimensions(&jpeg).unwrap_or((0, 0));
             return Ok(EmbeddedPreview {
                 width: w,
@@ -462,7 +514,7 @@ pub fn extract_embedded_preview(
         }
     }
 
-    let mut candidates = scan_tiff_ifds(&mut file, file_len, path)?;
+    let mut candidates = scan_tiff_ifds(file, file_len, path)?;
     if candidates.is_empty() {
         return Err(AlbaError::Decode(format!(
             "未在 TIFF/IFD 中找到内嵌 JPEG 预览：{}",
@@ -473,7 +525,7 @@ pub fn extract_embedded_preview(
     // 校验 JPEG 魔数并补全真实宽高
     let mut valid = Vec::with_capacity(candidates.len());
     for c in &mut candidates {
-        if let Some((jw, jh)) = probe_jpeg_dims_from_file(&mut file, c.offset, c.length, path) {
+        if let Some((jw, jh)) = probe_jpeg_dims_from_file(file, c.offset, c.length, path) {
             c.width = jw;
             c.height = jh;
             valid.push(*c);
@@ -524,7 +576,7 @@ pub fn extract_embedded_preview(
     };
 
     let mut jpeg = vec![0u8; chosen.length as usize];
-    read_exact_at(&mut file, chosen.offset, &mut jpeg, path)?;
+    read_exact_at(file, chosen.offset, &mut jpeg, path)?;
     Ok(EmbeddedPreview {
         width: chosen.width,
         height: chosen.height,
@@ -535,20 +587,19 @@ pub fn extract_embedded_preview(
 /// 解析 EXIF `YYYY:MM:DD HH:MM:SS` 为相对 Unix 秒（用于同批照片拍摄间隔计算）。
 pub fn parse_exif_datetime_s(raw: &str) -> Option<f64> {
     let trimmed = raw.trim().trim_matches('"');
-    let mut parts = trimmed.split_whitespace();
+    let mut parts = trimmed.split([' ', 'T']).filter(|s| !s.is_empty());
     let date = parts.next()?;
     let time = parts.next()?;
     let d: Vec<i64> = date
         .split([':', '-'])
         .filter_map(|s| s.parse().ok())
         .collect();
-    let t: Vec<i64> = time.split(':').filter_map(|s| s.parse().ok()).collect();
+    let t: Vec<f64> = time.split(':').filter_map(|s| s.parse().ok()).collect();
     if d.len() != 3 || t.len() != 3 {
         return None;
     }
     let days = days_from_civil(d[0], d[1] as u32, d[2] as u32);
-    let secs = days * 86_400 + t[0] * 3600 + t[1] * 60 + t[2];
-    Some(secs as f64)
+    Some(days as f64 * 86_400. + t[0] * 3600. + t[1] * 60. + t[2])
 }
 
 /// Howard Hinnant 公历转 Unix 天数算法。
@@ -564,24 +615,32 @@ fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
 
 /// 使用 `kamadak-exif` 从 RAW 头部小窗口（默认 512 KiB，绝不全读上百 MB 原片）读取关键 EXIF 信息。
 pub fn read_exif_summary(path: &Path) -> ExifSummary {
+    match PreviewReader::open(path) {
+        Ok(reader) => parse_exif(reader.head, path),
+        Err(_) => ExifSummary {
+            orientation: 1,
+            ..Default::default()
+        },
+    }
+}
+
+fn parse_exif(head: Vec<u8>, path: &Path) -> ExifSummary {
+    let mut summary = parse_exif_head(head);
+    if summary.capture_time_s.is_none() {
+        summary.capture_time_s = path
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs_f64());
+    }
+    summary
+}
+fn parse_exif_head(head: Vec<u8>) -> ExifSummary {
     let mut summary = ExifSummary {
         orientation: 1,
-        ..ExifSummary::default()
+        ..Default::default()
     };
-
-    let Ok(mut file) = File::open(path) else {
-        return summary;
-    };
-    let file_len = file.metadata().map(|m| m.len()).unwrap_or(0);
-    let head_len = file_len.min(512 * 1024) as usize;
-    if head_len < 16 {
-        return summary;
-    }
-    let mut head = vec![0u8; head_len];
-    if file.read_exact(&mut head).is_err() {
-        return summary;
-    }
-
     let reader = exif::Reader::new();
     let parsed = if head.starts_with(&[0xFF, 0xD8]) {
         reader.read_from_container(&mut Cursor::new(&head)).ok()
@@ -599,11 +658,20 @@ pub fn read_exif_summary(path: &Path) -> ExifSummary {
     if let Some(f) = exif_data.get_field(exif::Tag::Model, exif::In::PRIMARY) {
         summary.model = Some(f.display_value().to_string().trim_matches('"').to_string());
     }
-    if let Some(f) = exif_data
-        .get_field(exif::Tag::DateTimeOriginal, exif::In::PRIMARY)
-        .or_else(|| exif_data.get_field(exif::Tag::DateTime, exif::In::PRIMARY))
-    {
-        let raw = f.display_value().to_string().trim_matches('"').to_string();
+    if let Some(f) = exif_data.get_field(exif::Tag::DateTimeOriginal, exif::In::PRIMARY) {
+        let mut raw = f.display_value().to_string().trim_matches('"').to_string();
+        if let Some(sub) = exif_data.get_field(exif::Tag::SubSecTimeOriginal, exif::In::PRIMARY)
+            && let exif::Value::Ascii(parts) = &sub.value
+            && let Some(digits) = parts
+                .first()
+                .and_then(|b| std::str::from_utf8(b).ok())
+                .map(str::trim)
+            && !digits.is_empty()
+            && digits.bytes().all(|b| b.is_ascii_digit())
+        {
+            raw.push('.');
+            raw.push_str(digits);
+        }
         summary.capture_time_s = parse_exif_datetime_s(&raw);
         summary.capture_time_raw = Some(raw);
     }

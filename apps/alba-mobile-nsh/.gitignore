@@ -1,0 +1,10 @@
+.nsh/
+.tmp/
+target/
+native/ios/build/
+native/android/build/
+*.keystore
+*.jks
+*.mobileprovision
+*.apk
+*.ipa

@@ -99,3 +99,21 @@ pub struct EmbeddedPreview {
     pub height: u32,
     pub jpeg: Vec<u8>,
 }
+
+/// DNG 相机配置的 HSV 校正表，饱和度为最内层，依次为色相、明度。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct DcpTable {
+    pub dims: [usize; 3],
+    pub srgb: bool,
+    pub data: Vec<[f32; 3]>,
+}
+
+impl DcpTable {
+    pub fn valid(&self) -> bool {
+        let [h, s, v] = self.dims;
+        h > 0
+            && s >= 2
+            && v > 0
+            && h.checked_mul(s).and_then(|n| n.checked_mul(v)) == Some(self.data.len())
+    }
+}

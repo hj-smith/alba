@@ -1,0 +1,19 @@
+[package]
+name = "alba-postproc"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Alba（晨曦）L2 场景线性 Rec.2020 专业像素后期算子（局部蒙版/保边清晰度/纹理/物理去雾/降噪/遮罩锐化/透视几何/暗角/颗粒/梯度域消除）"
+
+[package.metadata.alba]
+layer = 2
+
+[dependencies]
+alba-color.workspace = true
+alba-model.workspace = true
+glam.workspace = true
+rayon.workspace = true
+
+[lints]
+workspace = true

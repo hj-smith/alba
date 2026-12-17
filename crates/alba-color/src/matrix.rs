@@ -47,7 +47,7 @@ pub fn weight(t: f32, a: f32, b: f32) -> f32 {
         ((t.recip() - a.recip()) / (b.recip() - a.recip())).clamp(0., 1.)
     }
 }
-fn kelvin(id: u16) -> f32 {
+pub fn kelvin(id: u16) -> f32 {
     match id {
         17 | 3 => 2856.,
         18 => 4874.,

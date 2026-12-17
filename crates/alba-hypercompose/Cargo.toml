@@ -1,0 +1,23 @@
+[package]
+name = "alba-hypercompose"
+description = "Alba（晨曦）L3 纯 Rust「从极简日常到超越极限」4 阶多图融合与超清合成引擎"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[package.metadata.alba]
+layer = 3
+
+[dependencies]
+alba-model.workspace = true
+alba-color.workspace = true
+glam.workspace = true
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+image.workspace = true
+ab_glyph.workspace = true
+
+[lints]
+workspace = true

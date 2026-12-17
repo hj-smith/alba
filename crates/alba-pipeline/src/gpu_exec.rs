@@ -3,6 +3,7 @@ use crate::finish::Finish;
 use alba_color::lut::Cube;
 use alba_model::{AlbaError, GlobalWhiteboxParams, Result};
 use glam::Vec3;
+use rayon::prelude::*;
 use wgpu::{self as w, BufferUsages as Usage, util::DeviceExt};
 
 pub const WGSL: &str = include_str!("wgsl/finish.wgsl");
@@ -95,6 +96,30 @@ impl Gpu {
         look: Option<&'a Cube>,
         display: Option<&'a Cube>,
     ) -> Result<StageCache<'a>> {
+        self.output_stage(source, look, display, false)
+    }
+
+    /// JPEG 导出只回读每像素四字节，避免全幅 RGBA32F 的 PCIe 传输和 CPU 量化。
+    pub fn render_rgba8<T>(
+        &self,
+        source: &w::Buffer,
+        look: Option<&Cube>,
+        global: &GlobalWhiteboxParams,
+        strength: f32,
+        convert: impl FnOnce(&[[u8; 4]]) -> T,
+    ) -> Result<T> {
+        let mut stage = self.output_stage(source, look, None, true)?;
+        stage.dispatch(global, Vec3::ONE, strength)?;
+        stage.read_bytes(|bytes| convert(bytemuck::cast_slice(bytes)))
+    }
+
+    fn output_stage<'a>(
+        &'a self,
+        source: &w::Buffer,
+        look: Option<&'a Cube>,
+        display: Option<&'a Cube>,
+        packed: bool,
+    ) -> Result<StageCache<'a>> {
         let bytes = source.size();
         let limit = self.device.limits().max_storage_buffer_binding_size;
         if bytes == 0
@@ -131,8 +156,9 @@ impl Gpu {
             })
         };
 
-        let output = alloc(bytes, Usage::STORAGE | Usage::COPY_SRC);
-        let readback = alloc(bytes, Usage::MAP_READ | Usage::COPY_DST);
+        let output_size = if packed { bytes / 4 } else { bytes };
+        let output = alloc(output_size, Usage::STORAGE | Usage::COPY_SRC);
+        let readback = alloc(output_size, Usage::MAP_READ | Usage::COPY_DST);
         let params = alloc(42 * 16, Usage::UNIFORM | Usage::COPY_DST);
         let curves = alloc(65536, Usage::STORAGE | Usage::COPY_DST);
         let a = table(look);
@@ -169,6 +195,40 @@ impl Gpu {
             .poll(w::PollType::wait_indefinitely())
             .map_err(error)?;
         Ok(())
+    }
+
+    /// 同步读回任意 RGBA32F 显存缓冲（供缓存场景线性底图或串联局部后期算子使用）。
+    pub fn read_buffer(&self, buffer: &w::Buffer) -> Result<Vec<[f32; 4]>> {
+        let bytes = buffer.size();
+        if bytes == 0 || !bytes.is_multiple_of(16) {
+            return Err(error(format!("无效 RGBA32F 缓冲大小：{bytes}")));
+        }
+        let readback = self.device.create_buffer(&w::BufferDescriptor {
+            label: Some("Alba Buffer Readback"),
+            size: bytes,
+            usage: Usage::MAP_READ | Usage::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        enc.copy_buffer_to_buffer(buffer, 0, &readback, 0, bytes);
+        self.queue.submit([enc.finish()]);
+        let slice = readback.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(w::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        self.wait()?;
+        rx.recv().map_err(error)?.map_err(error)?;
+        let v = {
+            let range = slice.get_mapped_range().map_err(error)?;
+            bytemuck::cast_slice::<u8, [f32; 4]>(&range)
+                .par_iter()
+                .with_min_len(65536)
+                .copied()
+                .collect()
+        };
+        readback.unmap();
+        Ok(v)
     }
 }
 /// 绑定一张工作底图和两张表。可重复执行 finish。
@@ -226,6 +286,13 @@ impl StageCache<'_> {
     }
     /// 同步读回最近一帧，用于导出或数值对拍。
     pub fn read(&self) -> Result<Vec<[f32; 4]>> {
+        self.read_with(|pixels| pixels.par_iter().with_min_len(65536).copied().collect())
+    }
+    /// 在映射有效期间转换，省去整帧 RGBA32F 主存副本。
+    pub fn read_with<T>(&self, convert: impl FnOnce(&[[f32; 4]]) -> T) -> Result<T> {
+        self.read_bytes(|bytes| convert(bytemuck::cast_slice(bytes)))
+    }
+    fn read_bytes<T>(&self, convert: impl FnOnce(&[u8]) -> T) -> Result<T> {
         let gpu = self.gpu;
         let mut enc = gpu.device.create_command_encoder(&Default::default());
         enc.copy_buffer_to_buffer(&self.output, 0, &self.readback, 0, self.output.size());
@@ -237,7 +304,10 @@ impl StageCache<'_> {
         });
         gpu.wait()?;
         rx.recv().map_err(error)?.map_err(error)?;
-        let v = bytemuck::cast_slice(&slice.get_mapped_range().map_err(error)?).to_vec();
+        let v = {
+            let range = slice.get_mapped_range().map_err(error)?;
+            convert(&range)
+        };
         self.readback.unmap();
         Ok(v)
     }

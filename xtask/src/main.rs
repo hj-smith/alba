@@ -1,7 +1,8 @@
 //! Alba 工程检验工具。
 //!
 //! - `cargo xtask layers`     ：分层依赖门禁（每个 crate 在 Cargo.toml 写 `[package.metadata.alba] layer = N`）
-//! - `cargo xtask shaders`    ：用 naga 解析并校验工作区内全部 `.wgsl`
+//! - `cargo xtask shaders`    ：用 naga 解析并校验工作区内全部 `.wgsl`（含 DX12 HLSL SM5.1 翻译）
+//! - `cargo xtask parity`     ：以 Release 精度运行 CPU f32 与 DX12/Vulkan GPU 数值对拍
 //! - `cargo xtask ci --quick` ：fmt + clippy + layers + shaders + test，每项一行；失败只贴最后 40 行
 //! - `cargo xtask ci`         ：在 quick 之上再跑 `cargo deny check licenses`
 
@@ -22,9 +23,10 @@ fn main() -> ExitCode {
         Some("shaders") => {
             shaders::run(&root).map(|summary| println!("shaders：通过（{summary}）"))
         }
+        Some("parity") => parity(&root),
         Some("ci") => ci(&root, args.iter().any(|a| a == "--quick")),
         _ => {
-            eprintln!("用法：cargo xtask <layers | shaders | ci [--quick]>");
+            eprintln!("用法：cargo xtask <layers | shaders | parity | ci [--quick]>");
             return ExitCode::from(2);
         }
     };
@@ -46,6 +48,30 @@ fn workspace_root() -> PathBuf {
 
 fn cargo() -> Command {
     Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
+}
+
+fn parity(root: &Path) -> Result<()> {
+    let started = Instant::now();
+    let status = cargo()
+        .args([
+            "test",
+            "-p",
+            "alba-pipeline",
+            "--release",
+            "--test",
+            "parity",
+        ])
+        .current_dir(root)
+        .status()?;
+    if status.success() {
+        println!(
+            "parity：通过（CPU f32 vs GPU 全链路对拍，耗时 {:.1}s）",
+            started.elapsed().as_secs_f32()
+        );
+        Ok(())
+    } else {
+        anyhow::bail!("parity 对拍失败（exit={status}）")
+    }
 }
 
 enum Step {

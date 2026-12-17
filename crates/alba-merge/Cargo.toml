@@ -1,0 +1,18 @@
+[package]
+name = "alba-merge"
+description = "Alba（晨曦）L3 计算摄影多帧合成：HDR 包围曝光合成、全景接片、多帧堆栈降噪与模拟慢门。纯 Rust。"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[package.metadata.alba]
+layer = 3
+
+[dependencies]
+alba-model.workspace = true
+rayon.workspace = true
+serde.workspace = true
+
+[lints]
+workspace = true

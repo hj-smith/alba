@@ -15,6 +15,8 @@ pub enum AlbaError {
     Decode(String),
     #[error("渲染失败：{0}")]
     Render(String),
+    #[error("{0}")]
+    Invalid(String),
     #[error("存储失败：{0}")]
     Store(String),
     #[error("找不到：{0}")]

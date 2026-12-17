@@ -13,7 +13,7 @@ pub mod preview;
 
 use std::path::{Path, PathBuf};
 
-use alba_model::{AssetId, Result};
+use alba_model::Result;
 use rayon::prelude::*;
 
 pub use burst::{
@@ -25,7 +25,7 @@ pub use consistency::{
 };
 pub use metrics::{
     FocusPoint, FrameQualityMetrics, build_cull_report, compute_channel_clipping,
-    evaluate_frame_quality,
+    evaluate_frame_quality, evaluate_frame_quality_with_exif,
 };
 pub use preview::{
     ExifSummary, PreviewPreference, RgbFrame, decode_jpeg_to_rgb, extract_embedded_preview,
@@ -60,33 +60,17 @@ pub struct CullBatchResult {
     pub bursts: Vec<BurstCluster>,
 }
 
-/// 基于文件头前 64 KiB + 文件长度生成快速只读标识（用于无全盘哈希时的选片阶段）。
-fn fast_path_asset_id(path: &Path) -> AssetId {
-    use std::io::Read;
-    let mut hasher = blake3::Hasher::new();
-    if let Ok(mut f) = std::fs::File::open(path) {
-        if let Ok(meta) = f.metadata() {
-            hasher.update(&meta.len().to_le_bytes());
-        }
-        let mut head = [0u8; 64 * 1024];
-        if let Ok(n) = f.read(&mut head) {
-            hasher.update(&head[..n]);
-        }
-    } else {
-        hasher.update(path.to_string_lossy().as_bytes());
-    }
-    AssetId::from_hash(hasher.finalize())
-}
-
 /// 对单个 RAW 文件执行零 RAW 解码选片分析（原片严格只读）。
 pub fn analyze_raw_file(path: &Path, config: &CullPipelineConfig) -> Result<CullItem> {
-    let embedded = extract_embedded_preview(path, config.preview_preference)?;
-    let exif = read_exif_summary(path);
+    let (embedded, exif, asset_id) = preview::analysis_input(path, config.preview_preference)?;
     let rgb = decode_jpeg_to_rgb(&embedded.jpeg, config.analysis_max_long_edge)?;
-    let metrics = evaluate_frame_quality(&rgb, None);
+    let metrics = evaluate_frame_quality_with_exif(&rgb, None, &exif);
     let dhash = compute_dhash_64(&rgb);
-    let asset_id = fast_path_asset_id(path);
-    let report = build_cull_report(asset_id, &metrics);
+    let mut report = build_cull_report(asset_id, &metrics);
+    report.extra.insert(
+        "luma_histogram".into(),
+        serde_json::json!(burst::histogram(&rgb)),
+    );
     let label = path
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())
@@ -114,7 +98,7 @@ pub fn cull_raw_batch(paths: &[PathBuf], config: &CullPipelineConfig) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alba_model::{CullPick, GlobalWhiteboxParams};
+    use alba_model::{AssetId, CullPick, GlobalWhiteboxParams};
 
     /// 生成合成测试图：支持局部锐利棋盘纹理（模拟浅景深清晰主体）与平滑背景（模拟大光圈虚化）。
     fn make_synthetic_frame(
@@ -210,6 +194,7 @@ mod tests {
             mk_item("A2", 100.5, 50.0, &f_sharp),
             mk_item("A3", 101.2, 50.0, &f_soft),
             mk_item("B1", 120.0, 85.0, &f_diff),
+            mk_item("late", 7300., 50., &f_soft),
         ];
 
         let bursts = cluster_bursts(&mut items, &BurstClusterConfig::default());
@@ -335,6 +320,94 @@ mod tests {
         for item in &batch.items {
             assert!(item.report.sharpness_focus.is_finite() && item.report.sharpness_focus >= 0.0);
             assert!(item.report.score >= 0.0 && item.report.score <= 1.0);
+        }
+    }
+
+    #[test]
+    fn aperture_and_obstruction() {
+        let mut image = make_synthetic_frame(320, 240, true, 1., [1.; 3]);
+        let check = |im: &RgbFrame, f| {
+            evaluate_frame_quality_with_exif(
+                im,
+                None,
+                &ExifSummary {
+                    f_number: f,
+                    ..Default::default()
+                },
+            )
+        };
+        for f in [None, Some(4.), Some(2.2)] {
+            let m = check(&image, f);
+            assert_eq!(m.notes.iter().any(|s| s.contains("大光圈")), f == Some(2.2));
+        }
+        for row in image.rgb.as_chunks_mut::<960>().0 {
+            row[..48 * 3].fill(0);
+        }
+        let r = build_cull_report(AssetId::new("x"), &check(&image, Some(4.)));
+        assert_eq!(r.pick, CullPick::Reject);
+        assert!(r.notes.iter().any(|n| n.contains("遮挡")));
+    }
+
+    #[test]
+    fn non_adjacent_duplicate_picks_score_over_sharpness() {
+        let frame = make_synthetic_frame(160, 120, true, 1., [1.; 3]);
+        let mut items: Vec<_> = [(0, 0.90, 800.), (u64::MAX, 0.99, 900.), (1023, 0.93, 600.)]
+            .into_iter()
+            .map(|(dhash, score, sharpness)| {
+                let mut report =
+                    build_cull_report(AssetId::new("test"), &evaluate_frame_quality(&frame, None));
+                report.score = score;
+                report.sharpness_focus = sharpness;
+                CullItem {
+                    label: String::new(),
+                    exif: Default::default(),
+                    dhash,
+                    report,
+                }
+            })
+            .collect();
+        let clusters = cluster_bursts(&mut items, &Default::default());
+        assert_eq!(clusters[0].member_indices, [0, 2]);
+        assert_eq!(clusters[0].best_index, 2);
+        assert_eq!(items[2].report.pick, CullPick::Pick);
+    }
+    #[test]
+    fn audit_batch() {
+        let Ok(path) = std::env::var("ALBA_CULL_AUDIT") else {
+            return;
+        };
+        let mut files: Vec<_> = std::fs::read_dir(path)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| {
+                p.extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("nef") || e.eq_ignore_ascii_case("dng"))
+            })
+            .collect();
+        files.sort();
+        let now = std::time::Instant::now();
+        let batch = cull_raw_batch(&files, &Default::default()).unwrap();
+        println!(
+            "batch={} groups={} time={:?}",
+            files.len(),
+            batch.bursts.len(),
+            now.elapsed()
+        );
+        for item in &batch.items {
+            println!(
+                "{} {:?} {:?} {:.3} {:?} {:?}",
+                item.label,
+                item.exif.f_number,
+                item.report.burst_group,
+                item.report.score,
+                item.report.pick,
+                item.report.notes
+            );
+        }
+        for group in &batch.bursts {
+            assert!(group.member_indices.iter().all(
+                |&i| batch.items[i].report.score <= batch.items[group.best_index].report.score
+            ));
         }
     }
 }

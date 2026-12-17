@@ -14,18 +14,35 @@ layer = 6
 name = "alba_desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
 alba-model.workspace = true
+alba-raw.workspace = true
 alba-gpu.workspace = true
+alba-catalog.workspace = true
+alba-export.workspace = true
+alba-llm.workspace = true
+alba-sync.workspace = true
 alba-app.workspace = true
+base64.workspace = true
+blake3.workspace = true
+tokio.workspace = true
+uuid.workspace = true
 tauri = { version = "2", features = ["devtools"] }
 tauri-plugin-updater = "2"
 serde.workspace = true
 serde_json.workspace = true
 naga.workspace = true
+rfd.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

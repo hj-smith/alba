@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*", "apps/alba-desktop", "apps/alba-onnx-worker", "xtask"]
 
 [workspace.package]
-version = "0.0.1"
+version = "0.1.0"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT OR Apache-2.0"
@@ -14,17 +14,27 @@ alba-model = { path = "crates/alba-model" }
 alba-raw = { path = "crates/alba-raw" }
 alba-color = { path = "crates/alba-color" }
 alba-pipeline = { path = "crates/alba-pipeline" }
+alba-postproc = { path = "crates/alba-postproc" }
 alba-gpu = { path = "crates/alba-gpu" }
+alba-ai-ops = { path = "crates/alba-ai-ops" }
+alba-hypercompose = { path = "crates/alba-hypercompose" }
+alba-masterlab = { path = "crates/alba-masterlab" }
 alba-cache = { path = "crates/alba-cache" }
+alba-catalog = { path = "crates/alba-catalog", version = "0.1.0" }
 alba-cull = { path = "crates/alba-cull" }
+alba-merge = { path = "crates/alba-merge" }
+alba-pro-export = { path = "crates/alba-pro-export" }
+alba-review = { path = "crates/alba-review", version = "0.1.0" }
 alba-taste = { path = "crates/alba-taste" }
 alba-export = { path = "crates/alba-export" }
 alba-hostshare = { path = "crates/alba-hostshare" }
 alba-llm = { path = "crates/alba-llm" }
+alba-sync = { path = "crates/alba-sync" }
 alba-app = { path = "crates/alba-app" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+toml = "1"
 thiserror = "2"
 anyhow = "1"
 blake3 = "1"
@@ -54,10 +64,26 @@ windows-sys = { version = "0.61", features = ["Win32_System_Threading"] }
 async-trait = "0.1"
 base64 = "0.22"
 futures = "0.3"
-tokio = { version = "1.48", features = ["rt-multi-thread", "macros", "process", "time", "sync", "fs", "io-util"] }
+tokio = { version = "1.48", features = ["rt-multi-thread", "macros", "process", "time", "sync", "fs", "io-util", "io-std", "net", "signal"] }
 tokio-util = "0.7"
-reqwest = { version = "0.13", default-features = false, features = ["json", "stream", "rustls", "http2", "charset"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "stream", "rustls", "http2", "charset", "multipart"] }
+axum = { version = "0.8", features = ["multipart"] }
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+rand = "0.8"
+subtle = "2"
+tower-http = { version = "0.6", features = ["cors"] }
+uuid = { version = "1", features = ["v4"] }
+image-webp = "0.2"
+rmcp = { version = "=3.15.0", default-features = false, features = ["server", "transport-io", "base64"] }
+schemars = "1"
 rusqlite = { version = "0.44", features = ["bundled"] }
+clap = { version = "4", features = ["derive"] }
+rfd = "0.15"
+exr = { version = "1.73", default-features = false }
+rav1e = { version = "0.8", default-features = false, features = ["threading"] }
+avif-serialize = "0.8"
+jpeg-decoder = { version = "0.3", default-features = false }
+ab_glyph = "0.2"
 
 [workspace.lints.clippy]
 dbg_macro = "warn"
@@ -66,6 +92,13 @@ todo = "warn"
 [profile.dev.package."*"]
 opt-level = 2
 
+[profile.dev.package.alba-review]
+opt-level = 3
+
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+# rav1e 仅在 cfg(fuzzing) 下引用 libfuzzer-sys（C++/NCSA），正常构建永不使用；以纯 Rust 空壳替换避免污染依赖图与许可检查。
+[patch.crates-io]
+libfuzzer-sys = { path = "vendor/libfuzzer-sys-stub" }

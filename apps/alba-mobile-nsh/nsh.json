@@ -1,0 +1,59 @@
+{
+  "name": "Alba",
+  "id": "com.hjsmith.alba.nsh",
+  "version": "0.1.0",
+  "build": 1,
+  "icon": "assets/alba.svg",
+  "schemes": ["alba"],
+  "fileTypes": [
+    {
+      "name": "灵感照片",
+      "extensions": ["jpg", "jpeg", "png", "webp", "heic", "heif"],
+      "mimeTypes": ["image/*"],
+      "contentTypes": ["public.image"]
+    }
+  ],
+  "capabilities": {
+    "application": true,
+    "picker": true,
+    "network": {
+      "hosts": ["*"]
+    },
+    "fs": {
+      "read": [
+        "${dataDir}",
+        "${cacheDir}",
+        "${homeDir}/Documents/Inbox",
+        "/data/user/0/com.hjsmith.alba.nsh/cache/nsh-shared-files",
+        "/data/data/com.hjsmith.alba.nsh/cache/nsh-shared-files"
+      ],
+      "write": ["${dataDir}"]
+    },
+    "openUrl": {
+      "schemes": ["alba-camera"]
+    }
+  },
+  "android": {
+    "targetSdk": 35,
+    "libraries": ["native/android/build/camera.jar"],
+    "queries": ["<intent><action android:name=\"android.media.action.IMAGE_CAPTURE\"/></intent>"],
+    "application": [
+      "<activity android:name=\"com.hjsmith.alba.bridge.Capture\" android:exported=\"false\"/>",
+      "<provider android:name=\"com.hjsmith.alba.bridge.PhotoOutput\" android:authorities=\"com.hjsmith.alba.nsh.capture\" android:exported=\"false\" android:grantUriPermissions=\"true\"/>"
+    ],
+    "usesCleartextTraffic": true,
+    "allowBackup": false
+  },
+  "ios": {
+    "infoPlist": {
+      "NSLocalNetworkUsageDescription": "连接你自己电脑上的 Alba，同步灵感和审片。",
+      "NSCameraUsageDescription": "拍摄照片，保存到灵感库。",
+      "NSAppTransportSecurity": {
+        "NSAllowsLocalNetworking": true
+      }
+    },
+    "entitlements": {
+      "com.apple.security.application-groups": ["group.com.hjsmith.alba"]
+    }
+  }
+}

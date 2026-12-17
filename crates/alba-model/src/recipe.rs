@@ -35,6 +35,18 @@ pub struct AlbaEditRecipe {
     pub regions: Vec<SemanticRegionEdit>,
     /// 外观层 3D LUT，按顺序叠加
     pub luts: Vec<AdaptiveLutLayer>,
+    /// 降噪与遮罩锐化细节参数（默认中性时不写出，保持旧版快照与侧车完全兼容）
+    #[serde(default, skip_serializing_if = "DetailParams::is_default")]
+    pub detail: DetailParams,
+    /// 裁切后暗角与银盐颗粒效果
+    #[serde(default, skip_serializing_if = "EffectsParams::is_default")]
+    pub effects: EffectsParams,
+    /// 透视梯形、自动内接与镜像几何扩展
+    #[serde(default, skip_serializing_if = "PerspectiveParams::is_default")]
+    pub perspective: PerspectiveParams,
+    /// 非破坏污点消除 / 仿制笔印列表
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub spots: Vec<SpotEdit>,
     pub provenance: EditProvenance,
     #[serde(flatten)]
     pub extra: Extra,
@@ -52,6 +64,10 @@ impl Default for AlbaEditRecipe {
             filters: Vec::new(),
             regions: Vec::new(),
             luts: Vec::new(),
+            detail: DetailParams::default(),
+            effects: EffectsParams::default(),
+            perspective: PerspectiveParams::default(),
+            spots: Vec::new(),
             provenance: EditProvenance::default(),
             extra: Extra::new(),
         }
@@ -522,6 +538,166 @@ open_enum! {
         MatchLook = "match_look",
         /// 从外部 XMP 等导入
         Import = "import",
+    }
+}
+
+/// 细节参数：OkLab 亮度/色度降噪与 Sobel 遮罩锐化。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DetailParams {
+    /// 明度降噪 0…100
+    pub luminance_denoise: f32,
+    /// 色度降噪 0…100
+    pub color_denoise: f32,
+    /// 锐化强度 0…150
+    pub sharpen_amount: f32,
+    /// 锐化高斯半径 0.5…3.0 px
+    pub sharpen_radius: f32,
+    /// 细小明度差通过量 0…100
+    pub sharpen_detail: f32,
+    /// Sobel 结构门限遮罩（保护天空等平坦区）0…100
+    pub sharpen_masking: f32,
+    #[serde(flatten)]
+    pub extra: Extra,
+}
+
+impl Default for DetailParams {
+    fn default() -> Self {
+        Self {
+            luminance_denoise: 0.0,
+            color_denoise: 0.0,
+            sharpen_amount: 0.0,
+            sharpen_radius: 1.0,
+            sharpen_detail: 25.0,
+            sharpen_masking: 0.0,
+            extra: Extra::new(),
+        }
+    }
+}
+
+impl DetailParams {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// 光学效果：裁切后高光保护暗角与银盐胶片颗粒。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EffectsParams {
+    /// 暗角强度 −100…100（负值压暗）
+    pub vignette_amount: f32,
+    /// 暗角中点 0…100
+    pub vignette_midpoint: f32,
+    /// 暗角圆度 −100…100
+    pub vignette_roundness: f32,
+    /// 暗角羽化 0…100
+    pub vignette_feather: f32,
+    /// 暗角高光保护 0…100
+    pub vignette_highlights: f32,
+    /// 胶片颗粒强度 0…100
+    pub grain_amount: f32,
+    /// 颗粒大小 0…100
+    pub grain_size: f32,
+    /// 颗粒粗糙度 0…100
+    pub grain_roughness: f32,
+    #[serde(flatten)]
+    pub extra: Extra,
+}
+
+impl Default for EffectsParams {
+    fn default() -> Self {
+        Self {
+            vignette_amount: 0.0,
+            vignette_midpoint: 50.0,
+            vignette_roundness: 0.0,
+            vignette_feather: 50.0,
+            vignette_highlights: 0.0,
+            grain_amount: 0.0,
+            grain_size: 25.0,
+            grain_roughness: 50.0,
+            extra: Extra::new(),
+        }
+    }
+}
+
+impl EffectsParams {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// 透视校正与镜像扩展（与 `global.crop` 合并为单次 Catmull–Rom 齐次逆采样）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PerspectiveParams {
+    /// 垂直梯形校正 −100…100
+    pub vertical: f32,
+    /// 水平梯形校正 −100…100
+    pub horizontal: f32,
+    /// 旋转/透视后自动内接裁去黑角
+    pub auto_inscribe: bool,
+    /// 等比缩放倍率（默认 1.0）
+    pub scale: f32,
+    /// 宽高比微调（默认 1.0）
+    pub aspect: f32,
+    pub flip_h: bool,
+    pub flip_v: bool,
+    #[serde(flatten)]
+    pub extra: Extra,
+}
+
+impl Default for PerspectiveParams {
+    fn default() -> Self {
+        Self {
+            vertical: 0.0,
+            horizontal: 0.0,
+            auto_inscribe: false,
+            scale: 1.0,
+            aspect: 1.0,
+            flip_h: false,
+            flip_v: false,
+            extra: Extra::new(),
+        }
+    }
+}
+
+impl PerspectiveParams {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// 单笔非破坏污点修复 / 仿制笔印（坐标与半径按图像宽/短边归一化，代理与全分辨率一致）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SpotEdit {
+    pub id: String,
+    /// `"heal"`（梯度域无缝融合）或 `"clone"`（羽化仿制）
+    pub mode: String,
+    pub target_xy: [f32; 2],
+    /// 省略时自动搜索最佳相似源区
+    pub source_xy: Option<[f32; 2]>,
+    /// 相对图像短边的半径比例（0.002…0.25）
+    pub radius_norm: f32,
+    pub feather: f32,
+    pub opacity: f32,
+    #[serde(flatten)]
+    pub extra: Extra,
+}
+
+impl Default for SpotEdit {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            mode: "heal".into(),
+            target_xy: [0.5, 0.5],
+            source_xy: None,
+            radius_norm: 0.015,
+            feather: 0.35,
+            opacity: 1.0,
+            extra: Extra::new(),
+        }
     }
 }
 

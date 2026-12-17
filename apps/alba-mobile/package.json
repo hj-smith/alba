@@ -1,0 +1,40 @@
+{
+  "name": "alba-mobile",
+  "version": "0.1.0",
+  "license": "MIT OR Apache-2.0",
+  "main": "expo-router/entry",
+  "private": true,
+  "dependencies": {
+    "@expo/vector-icons": "^15.1.1",
+    "@react-native-async-storage/async-storage": "2.2.0",
+    "expo": "~58.1.0",
+    "expo-clipboard": "~58.0.4",
+    "expo-constants": "~58.0.16",
+    "expo-file-system": "~58.0.16",
+    "expo-image-picker": "~58.0.10",
+    "expo-linking": "~58.0.17",
+    "expo-router": "~58.0.34",
+    "expo-secure-store": "~58.0.3",
+    "expo-sqlite": "~58.0.18",
+    "expo-status-bar": "~58.0.5",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "react-native": "0.88.1",
+    "react-native-safe-area-context": "~5.11.1",
+    "react-native-screens": "~4.30.1"
+  },
+  "devDependencies": {
+    "@types/react": "~19.3.0",
+    "typescript": "~6.0.3"
+  },
+  "scripts": {
+    "start": "expo start",
+    "android": "expo start --android",
+    "ios": "expo start --ios",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test scripts/mobile.test.mjs",
+    "export:android": "npx expo export --platform android --output-dir dist/android",
+    "export:ios": "npx expo export --platform ios --output-dir dist/ios",
+    "prebuild:check": "npx expo config --type introspect"
+  }
+}

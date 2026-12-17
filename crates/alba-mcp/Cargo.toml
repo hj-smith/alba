@@ -1,0 +1,30 @@
+[package]
+name = "alba-mcp"
+description = "Alba（晨曦）L5 原生 MCP Server（官方 rmcp，stdio）：把全权限暗房操控面暴露给外部 Claude Code / Codex / Antigravity / T3 Code / Pi。"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[package.metadata.alba]
+layer = 5
+
+[dependencies]
+alba-model.workspace = true
+alba-catalog.workspace = true
+alba-review.workspace = true
+alba-app.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+rmcp.workspace = true
+schemars.workspace = true
+tokio.workspace = true
+base64.workspace = true
+image.workspace = true
+anyhow.workspace = true
+
+[dev-dependencies]
+rmcp = { workspace = true, features = ["client", "transport-child-process"] }
+
+[lints]
+workspace = true

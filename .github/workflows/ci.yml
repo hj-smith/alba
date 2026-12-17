@@ -18,11 +18,16 @@ jobs:
         os: [windows-latest, ubuntu-latest]
     steps:
       - uses: actions/checkout@v4
+      - name: Install Linux Tauri system deps
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-      - name: Install cargo-deny
+      - name: License & dependency gate
         uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check licenses
@@ -36,3 +41,39 @@ jobs:
         run: cargo xtask shaders
       - name: Unit & integration tests
         run: cargo test --workspace
+
+  desktop-ui:
+    name: Desktop UI (React 19 + WebGPU)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: apps/ui/pnpm-lock.yaml
+      - name: Install & build desktop UI
+        working-directory: apps/ui
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+
+  mobile-app:
+    name: Mobile Companion (Android + iPhone Expo)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/alba-mobile/package-lock.json
+      - name: Install, typecheck & test mobile app
+        working-directory: apps/alba-mobile
+        run: |
+          npm ci
+          npm run typecheck
+          npm test

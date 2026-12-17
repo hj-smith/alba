@@ -153,6 +153,15 @@ pub fn evaluate_frame_quality(
     frame: &RgbFrame,
     focus_point: Option<FocusPoint>,
 ) -> FrameQualityMetrics {
+    evaluate_frame_quality_with_exif(frame, focus_point, &Default::default())
+}
+
+/// 结合实际拍摄光圈区分浅景深与大片遮挡，缺失 EXIF 时不推断大光圈。
+pub fn evaluate_frame_quality_with_exif(
+    frame: &RgbFrame,
+    focus_point: Option<FocusPoint>,
+    exif: &crate::ExifSummary,
+) -> FrameQualityMetrics {
     let w = frame.width as usize;
     let h = frame.height as usize;
     let luma = rgb_to_luma(frame);
@@ -206,18 +215,57 @@ pub fn evaluate_frame_quality(
 
     // 将锐度与曝光健康度映射到 0…1 综合分
     let sharp_norm = (sharpness_focus / (sharpness_focus + 220.0)).clamp(0.0, 1.0);
-    let max_clip = clipped_highlights_pct
-        .iter()
-        .copied()
-        .fold(0.0f32, f32::max);
+    // 饱和蓝天常仅蓝通道触顶。保留通道诊断，过曝扣分与提示只统计无可恢复颜色的白点。
+    let max_clip = 100.
+        * frame
+            .rgb
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .filter(|px| px.iter().all(|&v| v >= 253))
+            .count() as f32
+        / (w * h).max(1) as f32;
     let max_crush = crushed_shadows_pct.iter().copied().fold(0.0f32, f32::max);
     let exposure_penalty = ((max_clip / 30.0).min(0.35) + (max_crush / 40.0).min(0.25)).min(0.5);
-    let score = (sharp_norm * (1.0 - exposure_penalty)).clamp(0.0, 1.0);
+    let mut score = (sharp_norm * (1.0 - exposure_penalty)).clamp(0.0, 1.0);
 
     let mut notes = Vec::new();
-    if sharpness_focus < 35.0 {
+    let wide = exif.f_number.is_some_and(|n| n > 0. && n <= 2.2);
+    // 分别测四条边的死黑比例，以及整幅细纹密度。车窗轮廓的单条强边会抬高 Top-3 锐度。
+    let mut dark = [0usize; 4];
+    let mut counts = [0usize; 4];
+    let mut texture = 0.;
+    let mut low = 255f32;
+    let mut high = 0f32;
+    for (i, &v) in luma.iter().enumerate().step_by(3) {
+        let (x, y) = (i % w, i / w);
+        if x > 0 && y > 0 {
+            texture += ((v - luma[i - 1]).abs() + (v - luma[i - w]).abs()).min(40.);
+        }
+        low = low.min(v);
+        high = high.max(v);
+        for (k, edge) in [x < w / 8, x >= w - w / 8, y < h / 8, y >= h - h / 8]
+            .into_iter()
+            .enumerate()
+        {
+            if edge {
+                counts[k] += 1;
+                dark[k] += usize::from(v < 12.);
+            }
+        }
+    }
+    let blocked = (0..4).any(|k| counts[k] > 0 && dark[k] * 4 >= counts[k] * 3);
+    let smooth_scene = texture < 3.8 * luma.len().div_ceil(3) as f32;
+    let narrow = exif.f_number.is_some_and(|n| n >= 4.);
+    if blocked || (narrow && smooth_scene && (high - low > 140. || sharpness_focus < 80.)) {
+        notes.push("边缘遮挡或大面积虚焦，缺少有效纹理".into());
+        score = 0.;
+    } else if sharpness_focus < 25.0 {
+        notes.push("主体虚焦，细节不足".into());
+        score = 0.;
+    } else if sharpness_focus < 35.0 {
         notes.push("主体可能失焦".into());
-    } else if sharpness_focus > sharpness_global * 2.5 && sharpness_focus >= 80.0 {
+    } else if wide && sharpness_focus > sharpness_global * 2.5 && sharpness_focus >= 80.0 {
         notes.push("大光圈浅景深（主体清晰）".into());
     }
     if max_clip >= 5.0 {
@@ -241,7 +289,7 @@ pub fn evaluate_frame_quality(
 
 /// 将单帧质量指标组装为 `alba_model::CullReport`（零重造类型）。
 pub fn build_cull_report(asset_id: AssetId, metrics: &FrameQualityMetrics) -> CullReport {
-    let pick = if metrics.sharpness_focus < 25.0 {
+    let pick = if metrics.score == 0. || metrics.sharpness_focus < 25.0 {
         CullPick::Reject
     } else {
         CullPick::Unrated

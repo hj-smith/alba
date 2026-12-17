@@ -1,17 +1,21 @@
 @import "tailwindcss";
+@custom-variant dark (&:where([data-theme="night"], [data-theme="night"] *, .dark, .dark *));
 
 :root,
 [data-theme="night"] {
   --alba-canvas: #18181a;
   --alba-panel: #222225;
-  --alba-panel-glass: rgba(34, 34, 37, 0.88);
+  --alba-panel-glass: rgba(34, 34, 37, 0.86);
+  --alba-modal-glass: rgba(32, 32, 36, 0.9);
   --alba-surface: #2a2a2e;
   --alba-surface-hover: #323237;
   --alba-border: rgba(255, 255, 255, 0.08);
   --alba-border-strong: rgba(255, 255, 255, 0.16);
+  --alba-specular-top: rgba(255, 255, 255, 0.14);
+  --alba-panel-specular: rgba(255, 255, 255, 0.06);
   --alba-text: #ececef;
-  --alba-muted: #9898a0;
-  --alba-subtle: #66666e;
+  --alba-muted: #b2b2bc;
+  --alba-subtle: #9e9ea8;
   --alba-accent: #e2b478;
   --alba-accent-fg: #18181a;
   --alba-accent-soft: rgba(226, 180, 120, 0.15);
@@ -24,20 +28,23 @@
 [data-theme="day"] {
   --alba-canvas: #c8c8cc;
   --alba-panel: #dfdfe3;
-  --alba-panel-glass: rgba(226, 226, 230, 0.9);
+  --alba-panel-glass: rgba(226, 226, 230, 0.88);
+  --alba-modal-glass: rgba(232, 232, 236, 0.92);
   --alba-surface: #e9e9ed;
   --alba-surface-hover: #dcdce2;
   --alba-border: rgba(0, 0, 0, 0.1);
-  --alba-border-strong: rgba(0, 0, 0, 0.2);
+  --alba-border-strong: rgba(0, 0, 0, 0.18);
+  --alba-specular-top: rgba(255, 255, 255, 0.72);
+  --alba-panel-specular: rgba(255, 255, 255, 0.45);
   --alba-text: #1c1c1e;
-  --alba-muted: #57575e;
-  --alba-subtle: #787880;
-  --alba-accent: #b8762c;
+  --alba-muted: #44444c;
+  --alba-subtle: #4d4d56;
+  --alba-accent: #733f07;
   --alba-accent-fg: #ffffff;
-  --alba-accent-soft: rgba(184, 118, 44, 0.15);
-  --alba-danger: #c63f35;
-  --alba-info: #2d6ec4;
-  --alba-ok: #2e8a52;
+  --alba-accent-soft: rgba(115, 63, 7, 0.15);
+  --alba-danger: #b42318;
+  --alba-info: #1d56a8;
+  --alba-ok: #1f6e3f;
 }
 
 * {
@@ -58,6 +65,7 @@ body,
     sans-serif;
   font-size: 12px;
   line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
 }
 
 .tabular-nums {
@@ -66,8 +74,101 @@ body,
 
 .alba-glass {
   background: var(--alba-panel-glass);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(20px) saturate(1.18);
+  -webkit-backdrop-filter: blur(20px) saturate(1.18);
+  box-shadow:
+    inset 0 1px 0 var(--alba-specular-top),
+    0 10px 30px rgba(0, 0, 0, 0.24);
+}
+
+/* ISO 3664 精准中性灰平滑面板（Glass on the controls, plain panels） */
+.alba-plain-panel {
+  background: var(--alba-panel);
+  border: 1px solid var(--alba-border);
+  box-shadow: inset 0 1px 0 var(--alba-panel-specular);
+}
+
+@keyframes alba-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes alba-modal-spring {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.965);
+  }
+  65% {
+    opacity: 1;
+    transform: translateY(-1px) scale(1.006);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes alba-toast-spring {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.alba-modal-backdrop {
+  background: rgba(10, 10, 14, 0.56);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  animation: alba-backdrop-in 180ms ease-out both;
+}
+
+.alba-modal-surface {
+  background: var(--alba-modal-glass);
+  border: 1px solid var(--alba-border-strong);
+  backdrop-filter: blur(28px) saturate(1.22);
+  -webkit-backdrop-filter: blur(28px) saturate(1.22);
+  box-shadow:
+    inset 0 1px 0 var(--alba-specular-top),
+    0 24px 64px rgba(0, 0, 0, 0.44),
+    0 2px 10px rgba(0, 0, 0, 0.18);
+  animation: alba-modal-spring 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.alba-modal-surface-solid {
+  background: rgba(20, 21, 24, 0.96);
+  backdrop-filter: blur(40px) saturate(1.18);
+  -webkit-backdrop-filter: blur(40px) saturate(1.18);
+}
+
+[data-theme="day"] .alba-modal-surface-solid {
+  background: rgba(232, 232, 236, 0.97);
+}
+
+.alba-toast-glass {
+  background: var(--alba-modal-glass);
+  border: 1px solid var(--alba-border-strong);
+  backdrop-filter: blur(22px) saturate(1.2);
+  -webkit-backdrop-filter: blur(22px) saturate(1.2);
+  box-shadow:
+    inset 0 1px 0 var(--alba-specular-top),
+    0 12px 32px rgba(0, 0, 0, 0.32);
+  animation: alba-toast-spring 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .alba-modal-backdrop,
+  .alba-modal-surface,
+  .alba-toast-glass {
+    animation: none;
+  }
 }
 
 /* 极细克制暗房滚动条 */
@@ -84,4 +185,52 @@ body,
 }
 ::-webkit-scrollbar-thumb:hover {
   background: var(--alba-subtle);
+}
+
+/* Alba 暗房定制滑块（替代浏览器默认蓝色滑块） */
+input[type="range"].alba-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 16px;
+  background: transparent;
+  cursor: pointer;
+}
+input[type="range"].alba-range:focus-visible {
+  outline: none;
+}
+input[type="range"].alba-range::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--alba-border-strong);
+}
+input[type="range"].alba-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  margin-top: -4px;
+  border-radius: 999px;
+  background: var(--alba-accent);
+  border: 2px solid var(--alba-panel);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+  transition: transform 120ms ease;
+}
+input[type="range"].alba-range:hover::-webkit-slider-thumb {
+  transform: scale(1.12);
+}
+input[type="range"].alba-range:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 2px var(--alba-accent-soft), 0 1px 4px rgba(0, 0, 0, 0.45);
+}
+input[type="range"].alba-range::-moz-range-track {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--alba-border-strong);
+}
+input[type="range"].alba-range::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  background: var(--alba-accent);
+  border: 2px solid var(--alba-panel);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
 }

@@ -28,12 +28,12 @@ pub use cull::{CullPick, CullReport};
 pub use error::{AlbaError, Result};
 pub use ids::{AssetId, RecipeId};
 pub use image::ImageF32;
-pub use raw::{EmbeddedPreview, RawInfo, SensorFrame, SensorLayout};
+pub use raw::{DcpTable, EmbeddedPreview, RawInfo, SensorFrame, SensorLayout};
 pub use recipe::{
     AdaptiveLutLayer, AlbaEditRecipe, CURRENT_SCHEMA_VERSION, ColorGrading, Crop, DeepLpfFilter,
-    EditAuthor, EditProvenance, FilterShape, GlobalWhiteboxParams, GradeWheel, GraduatedShape,
-    HslBand, LocalAdjust, LutKind, MaskSelector, PolynomialShape, RadialShape, SemanticRegionEdit,
-    ToneCurve, ToneMapper,
+    DetailParams, EditAuthor, EditProvenance, EffectsParams, FilterShape, GlobalWhiteboxParams,
+    GradeWheel, GraduatedShape, HslBand, LocalAdjust, LutKind, MaskSelector, PerspectiveParams,
+    PolynomialShape, RadialShape, SemanticRegionEdit, SpotEdit, ToneCurve, ToneMapper,
 };
 pub use taste::{PREF_LUT_LATENT_DIM, PREF_LUT_PROFILE_BYTES, PrefLutCompactProfile, SceneBucket};
 pub use traits::{

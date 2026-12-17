@@ -109,9 +109,33 @@ pub fn calibration(frame: &SensorFrame) -> Result<(Bayer, [f32; 4])> {
     }
     Ok((phase, white))
 }
+
+/// 高光剪切掩码阈值在归一化域的比值（默认 1.0；若解码器记录了低于白电平的堆积峰阈值，
+/// 仅影响高光掩码判定，绝不改变全图白电平归一化分母与曝光）。
+pub fn clip_ratio(frame: &SensorFrame, white: [f32; 4]) -> f32 {
+    let f = &frame.info;
+    let Some(thresh) = f
+        .extra
+        .get("highlight_mask_threshold")
+        .and_then(|v| v.as_f64())
+        .map(|v| v as f32)
+        .filter(|&v| v.is_finite() && v > 0.)
+    else {
+        return 1.0;
+    };
+    let mut ratio = 1.0_f32;
+    for (&w, &b) in white.iter().zip(&f.black_level) {
+        let span = w - b;
+        if span > 1.0 && thresh > b && thresh < w {
+            ratio = ratio.min(((thresh - b) / span).clamp(0.5, 1.0));
+        }
+    }
+    ratio
+}
 /// 显式 WhiteLevel 优先。白电平缺失时，从码值直方图推断。
 pub fn normalize(frame: &SensorFrame, pattern: Option<&BlackPattern<'_>>) -> Result<Mosaic> {
     let (phase, white) = calibration(frame)?;
+    let clip = clip_ratio(frame, white);
     let f = &frame.info;
     let (w, h) = (f.width as usize, f.height as usize);
     let default_black = BlackPattern {
@@ -129,7 +153,7 @@ pub fn normalize(frame: &SensorFrame, pattern: Option<&BlackPattern<'_>>) -> Res
             let (x, y) = (i % w, i / w);
             let b = black.at(x, y, phase.at(x, y));
             let a = white[(y % 2) * 2 + x % 2];
-            (s as f32 - b) / (a - b)
+            (s as f32 - b) / (a - b).max(1.0)
         })
         .collect();
     let stride = w.div_ceil(2);
@@ -142,7 +166,7 @@ pub fn normalize(frame: &SensorFrame, pattern: Option<&BlackPattern<'_>>) -> Res
                 let y = i / stride * 2 + k / 2;
                 let p = if y >= h { y - 2 } else { y };
                 let q = if x >= w { x - 2 } else { x };
-                m |= ((samples[p * w + q] >= 1.) as u8) << k;
+                m |= ((samples[p * w + q] >= clip) as u8) << k;
             }
             Mask(m)
         })

@@ -83,15 +83,24 @@ impl AlbaSettings {
             std::fs::create_dir_all(parent).map_err(|e| AlbaError::io(parent, e))?;
         }
         let json = serde_json::to_string_pretty(self)?;
-        let tmp = path.with_extension("json.tmp");
-        {
+        let dir = path.parent().unwrap_or_else(|| Path::new("."));
+        let name = path
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "settings.json".into());
+        let tmp = dir.join(format!(".{name}.{}.tmp", alba_catalog::new_id("cfg")));
+        let res = (|| -> std::io::Result<()> {
             use std::io::Write as _;
-            let mut file = std::fs::File::create(&tmp).map_err(|e| AlbaError::io(&tmp, e))?;
-            file.write_all(json.as_bytes())
-                .map_err(|e| AlbaError::io(&tmp, e))?;
-            file.sync_all().map_err(|e| AlbaError::io(&tmp, e))?;
+            let mut file = std::fs::File::create(&tmp)?;
+            file.write_all(json.as_bytes())?;
+            file.sync_all()?;
+            drop(file);
+            std::fs::rename(&tmp, path)
+        })();
+        if let Err(e) = res {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(AlbaError::io(path, e));
         }
-        std::fs::rename(&tmp, path).map_err(|e| AlbaError::io(path, e))?;
         Ok(())
     }
 }

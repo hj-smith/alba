@@ -1,4 +1,4 @@
-import React, { useCallback, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 
 interface DevelopSliderProps {
   label: string;
@@ -11,6 +11,7 @@ interface DevelopSliderProps {
   precision?: number;
   trackGradient?: string;
   onChange: (next: number) => void;
+  onCommit?: (finalValue: number) => void;
 }
 
 /**
@@ -31,11 +32,14 @@ export const DevelopSlider: React.FC<DevelopSliderProps> = ({
   precision = 0,
   trackGradient,
   onChange,
+  onCommit,
 }) => {
+  const rootRef = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<{
     startX: number;
     startValue: number;
+    lastValue: number;
     width: number;
   } | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -76,6 +80,7 @@ export const DevelopSlider: React.FC<DevelopSliderProps> = ({
     dragRef.current = {
       startX: e.clientX,
       startValue: baseValue,
+      lastValue: baseValue,
       width: rect.width,
     };
   };
@@ -88,24 +93,45 @@ export const DevelopSlider: React.FC<DevelopSliderProps> = ({
     const dx = e.clientX - state.startX;
     const factor = fine ? 0.1 : 1.0;
     const delta = (dx / state.width) * (max - min) * factor;
-    onChange(clampAndSnap(state.startValue + delta, fine));
+    const nextVal = clampAndSnap(state.startValue + delta, fine);
+    state.lastValue = nextVal;
+    onChange(nextVal);
   };
 
   const handlePointerUp = () => {
+    const state = dragRef.current;
     dragRef.current = null;
     setDragging(false);
     setFineMode(false);
+    if (state) {
+      onCommit?.(state.lastValue);
+    }
   };
 
-  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    const dir = e.deltaY < 0 ? 1 : -1;
-    const fine = e.shiftKey;
-    const next = clampAndSnap(value + dir * step * (fine ? 0.1 : 1), fine);
-    onChange(next);
-  };
+  const wheelStateRef = useRef({ value, step, clampAndSnap, onChange, onCommit });
+  wheelStateRef.current = { value, step, clampAndSnap, onChange, onCommit };
 
-  const reset = () => onChange(defaultValue);
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const { value: cur, step: st, clampAndSnap: snap, onChange: change, onCommit: commit } =
+        wheelStateRef.current;
+      const dir = e.deltaY < 0 ? 1 : -1;
+      const fine = e.shiftKey;
+      const next = snap(cur + dir * st * (fine ? 0.1 : 1), fine);
+      change(next);
+      commit?.(next);
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, []);
+
+  const reset = () => {
+    onChange(defaultValue);
+    onCommit?.(defaultValue);
+  };
 
   const pct = ((value - min) / (max - min)) * 100;
   const zeroPct = ((defaultValue - min) / (max - min)) * 100;
@@ -118,12 +144,12 @@ export const DevelopSlider: React.FC<DevelopSliderProps> = ({
   )}${unit}`;
 
   return (
-    <div className="group py-1.5" onWheel={handleWheel}>
+    <div ref={rootRef} className="group py-1.5">
       <div className="mb-1 flex items-center justify-between text-[11px]">
         <button
           type="button"
           onDoubleClick={reset}
-          title="双击归零 · 按住 Shift 拖动 0.1× 精密微调"
+          title="双击重置 · 按住 Shift 拖动精细微调"
           className="flex items-center gap-1.5 text-left font-medium transition-colors"
           style={{ color: isModified ? "var(--alba-text)" : "var(--alba-muted)" }}
         >

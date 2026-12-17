@@ -1,0 +1,22 @@
+[package]
+name = "alba-ai-ops"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Alba（晨曦）L3 超人类 AI 程序化影像内核（3D RBF 色彩流形/空间色场/最优传输/2.5D 虚拟重打光与胶片光学/5 频段小波与 PatchMatch/安全像素虚拟机/生成式高频回嵌/千图千面高速并行批处理）"
+
+[package.metadata.alba]
+layer = 3
+
+[dependencies]
+alba-model.workspace = true
+alba-color.workspace = true
+glam.workspace = true
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+image.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,13 @@
+import { Camera } from "nsh-extra";
+import { Inbox } from "alba-inbox";
+import { readdir } from "fs/promises";
+
+export async function camera(){
+  if(!await Camera.available())throw Error("当前设备相机不可用");
+  const photo=await Camera.takePhoto({maxDimension:2560});
+  return photo?[photo]:[];
+}
+export async function inbox(){
+  await Inbox.collect();
+  return (await readdir("incoming")).filter(name=>/^[a-f0-9-]+\.jpg$/.test(name)).map(name=>"incoming/"+name);
+}

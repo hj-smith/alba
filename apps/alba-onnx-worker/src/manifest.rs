@@ -33,6 +33,9 @@ pub struct ModelManifestEntry {
     pub approx_size_mib: f32,
     /// SHA-256 校验规范（64 位小写 hex；若为自训或本地产物则标记 `local-self-distilled`）。
     pub sha256_policy: String,
+    /// 远程模型的 LFS SHA-256，和清单中的版本一并固定。
+    #[serde(default)]
+    pub sha256: Option<String>,
     /// 简明用途说明。
     pub notes: String,
 }
@@ -48,11 +51,12 @@ pub fn builtin_model_manifest() -> ModelManifestResponse {
                 spdx_license: "Apache-2.0".to_string(),
                 commercial_safe: true,
                 filename: "siglip2_base_patch16_384_vision.onnx".to_string(),
-                download_url: "https://huggingface.co/onnx-community/siglip2-base-patch16-384-ONNX/resolve/main/onnx/vision_model_fp16.onnx".to_string(),
+                download_url: "https://huggingface.co/onnx-community/siglip2-base-patch16-384-ONNX/resolve/99f5d40afb5331b81eecee4bb02c360fbb9cdf8a/onnx/vision_model_fp16.onnx".to_string(),
                 input_spec: "pixel_values: float32[N, 3, 384, 384] normalized to [-1, 1]".to_string(),
                 output_spec: "image_embeds: float32[N, 768] (L2-normalized)".to_string(),
                 approx_size_mib: 180.0,
-                sha256_policy: "sha256-verify-on-download (record digest in local models/manifest.lock.json)".to_string(),
+                sha256:Some("8ee87a1e594525050f45b5c82a56ef7bdfe328d421dc696b8d28583171954d0c".into()),
+                sha256_policy:"pinned-sha256".into(),
                 notes: "768-D 视觉嵌入主力模型，用于场景分桶、连拍聚类、灵感库检索与品味 BT 特征".to_string(),
             },
             ModelManifestEntry {
@@ -61,11 +65,12 @@ pub fn builtin_model_manifest() -> ModelManifestResponse {
                 spdx_license: "MIT".to_string(),
                 commercial_safe: true,
                 filename: "birefnet_lite_fp16.onnx".to_string(),
-                download_url: "https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/main/onnx/model_fp16.onnx".to_string(),
+                download_url: "https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/de15b22ba131738a16dff04aab8bdf8dc32e3ac1/onnx/model_fp16.onnx".to_string(),
                 input_spec: "input_image: float32[1, 3, 1024, 1024] ImageNet-normalized".to_string(),
                 output_spec: "output_mask: float32[1, 1, 1024, 1024] logits -> sigmoid".to_string(),
-                approx_size_mib: 85.0,
-                sha256_policy: "sha256-verify-on-download (record digest in local models/manifest.lock.json)".to_string(),
+                approx_size_mib: 109.2,
+                sha256:Some("d39b897ceb16ae654c1731f3dba0cf9b368d9cae74b5a57459b455cc8bfec402".into()),
+                sha256_policy:"pinned-sha256".into(),
                 notes: "MIT 许可主体精抠模型，规避 RMBG-2.0 非商用限制；输出经纯 Rust 引导滤波保边上采样至全分辨率".to_string(),
             },
             ModelManifestEntry {
@@ -74,11 +79,12 @@ pub fn builtin_model_manifest() -> ModelManifestResponse {
                 spdx_license: "MIT".to_string(),
                 commercial_safe: true,
                 filename: "segformer_b0_ade20k_512.onnx".to_string(),
-                download_url: "https://huggingface.co/onnx-community/segformer-b0-finetuned-ade-512-512-ONNX/resolve/main/onnx/model.onnx".to_string(),
+                download_url: "https://huggingface.co/Xenova/segformer-b0-finetuned-ade-512-512/resolve/d3e5499fa8701ff0453ca940a8dfeae39b2f1504/onnx/model.onnx".to_string(),
                 input_spec: "pixel_values: float32[1, 3, 512, 512] ImageNet-normalized".to_string(),
                 output_spec: "logits: float32[1, 150, 128, 128] ADE20K classes (Sky=2, Mountain=16, Veg=4/9/17, Water=21/26/60/128)".to_string(),
                 approx_size_mib: 14.5,
-                sha256_policy: "sha256-verify-on-download (record digest in local models/manifest.lock.json)".to_string(),
+                sha256:Some("3e5c18a4be395f16646438d54c42377ddc202edfa33d5eced0c9506de75c44c2".into()),
+                sha256_policy:"pinned-sha256".into(),
                 notes: "超轻量自然风光语义分割模型，一次推理提取天空/山体/植被/水体/建筑软蒙版".to_string(),
             },
             ModelManifestEntry {
@@ -91,6 +97,7 @@ pub fn builtin_model_manifest() -> ModelManifestResponse {
                 input_spec: "query_image: float32[1, 3, 256, 256] in [0, 1]".to_string(),
                 output_spec: "lut_weights: float32[1, 20] (20-basis CLUT residual weights)".to_string(),
                 approx_size_mib: 1.17,
+                sha256:None,
                 sha256_policy: "local-self-distilled (verified by alba-trainer metrics.json sha256)".to_string(),
                 notes: "由 alba-trainer 错峰自蒸馏产出的 ~0.293M 极速个性化 CLUT 增强器".to_string(),
             },
@@ -104,6 +111,7 @@ pub fn builtin_model_manifest() -> ModelManifestResponse {
                 input_spec: "query_image: float32[1, 3, 256, 256], profile_fp32: float32[1, 256]".to_string(),
                 output_spec: "lut_17: float32[1, 17, 17, 17, 3], edit_strength: float32[1]".to_string(),
                 approx_size_mib: 41.0,
+                sha256:None,
                 sha256_policy: "local-self-distilled-or-user-plugin (verified via sha256)".to_string(),
                 notes: "支持 260 字节无梯度画像条件化预测 17³ 残差 LUT 与推荐强度 s，Rust 侧四面体升采样至 33³".to_string(),
             },

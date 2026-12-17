@@ -280,7 +280,7 @@ fn batch(root: &Path, dir: &Path, icc: Vec<u8>, oracle: &Value) -> Result<()> {
             long_edge_px: Some(2048),
             sharpen: 0.25,
             quality: 94,
-            exif: Some(exif),
+            exif_metadata: Some(exif),
             icc: Some(icc.clone()),
             ..Default::default()
         };
