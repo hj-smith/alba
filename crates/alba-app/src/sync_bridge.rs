@@ -385,6 +385,7 @@ fn execute_studio_command(
                 thumbnail_url: Some(format!("/api/gallery/{new_id}/thumb")),
                 rating: entry.rating,
                 flag: entry.flag,
+                revision: 1,
                 extra: Default::default(),
             };
             store.publish_gallery(updated, Some(&thumb))?;
@@ -407,7 +408,7 @@ fn execute_studio_command(
                 "已将灵感「{}」{}同步至桌面端待套用工作台",
                 insp.filename,
                 if has_rev {
-                    "（含自动反推白盒配方基因）"
+                    "（已附上调色参数）"
                 } else {
                     ""
                 }
@@ -417,7 +418,7 @@ fn execute_studio_command(
         "hetero_batch" => {
             let persona = cmd.persona.as_deref().unwrap_or("film-art");
             let div = cmd.diversity.unwrap_or(0.85).clamp(0.0, 1.0);
-            let no_folder = || AlbaError::NotFound("尚未在桌面端选择包含 RAW 的活动目录".into());
+            let no_folder = || AlbaError::NotFound("请先在电脑上打开要修的照片目录".into());
             let snapshot = cmd
                 .snapshot
                 .as_ref()
@@ -489,11 +490,12 @@ fn execute_studio_command(
                                 .to_owned(),
                             finished_at: alba_sync::now(),
                             raw_path: Some(item.raw_path.display().to_string()),
-                            recipe_label: Some(format!("千图千面 · {}", item.intent)),
+                            recipe_label: Some(format!("智能批修 · {}", item.intent)),
                             scene_bucket: None,
                             thumbnail_url: Some(format!("/api/gallery/{id}/thumb")),
                             rating: 0,
                             flag: 0,
+                            revision: 1,
                             extra: Default::default(),
                         },
                         Some(&thumb),
@@ -553,7 +555,7 @@ mod tests {
                     .await
                     .unwrap_err()
                     .to_string()
-                    .contains("尚未在桌面端选择包含 RAW 的活动目录")
+                    .contains("请先在电脑上打开要修的照片目录")
             );
         }
         cmd.command = "redevelop".into();

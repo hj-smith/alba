@@ -85,6 +85,27 @@ Get-FileHash .nsh\release\Alba.apk -Algorithm SHA256
 
 ## 3. iPhone 真机签名
 
+Alba 提供两套原生 iPhone 工程，可按你的开发环境选用：
+
+### 3.1 纯 SwiftUI 原生 iPhone 版（`apps/alba-ios`，免 Mac / `xtool` 路线）
+
+当前构建的 `Alba.ipa` 为**未签名内测包**（无 `LC_CODE_SIGNATURE` 与描述文件）：
+
+| 项 | 值（v0.1.0，2026-12-18 终审签字） |
+|---|---|
+| 包标识 / 版本 | `com.hjsmith.alba.ios`，0.1.0（build 1），iOS 17.0+，ARM64 |
+| IPA 字节数 | `1,919,721` 字节 |
+| IPA SHA-256 | `43C0BC2B3046E1BDA82253E51AB75F0566850B82E92BD2826E8D026CA7A75932` |
+
+免 Mac 安装到实体 iPhone（Linux / WSL + `xtool`）：
+
+1. 运行 `xtool auth login`，使用本人 Apple ID 登录（免费账号签名的测试包有效期 7 天；付费 Apple Developer 账号可配置 App Store Connect API Key）。
+2. 将 iPhone 通过数据线连接电脑并在手机端点击「信任」，于「设置 → 隐私与安全性」开启「开发者模式」（Windows 下通过 `usbipd-win` 透传 USB 给 WSL）。
+3. 在 `apps/alba-ios` 目录运行 `xtool dev` 完成编译、签名与安装；首次打开前在「设置 → 通用 → VPN 与设备管理」信任开发者证书，并允许「本地网络」访问。
+4. 仅离线构建未签名测试包时，可执行 `xtool dev build --configuration release --ipa`。
+
+### 3.2 NSH 原生 iOS 版与相册分享扩展（`apps/alba-mobile-nsh`，macOS / Xcode 路线）
+
 需要 macOS、Xcode、iOS 15+ SDK、Rust `aarch64-apple-ios` 目标、同版本 `nsh`（0.10.0），以及 Apple Developer 账号。
 
 1. 在 Apple Developer 后台创建两个 App ID：`com.hjsmith.alba.nsh`（主应用）和 `com.hjsmith.alba.nsh.share`（分享扩展），都勾选 App Groups 并加入 `group.com.hjsmith.alba`。

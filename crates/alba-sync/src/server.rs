@@ -276,24 +276,24 @@ fn verified(s: &SyncServer, h: &HeaderMap) -> Api<Device> {
         .verify(bearer(h)?)
         .ok_or_else(unauthorized)
 }
+pub(super) fn is_review_only_device(d: &Device) -> bool {
+    !d.scopes.is_empty()
+        && (d.scopes.iter().any(|s| s == "review_only")
+            || !d
+                .scopes
+                .iter()
+                .any(|s| matches!(s.as_str(), "write" | "commands" | "all")))
+}
 async fn auth(State(s): State<SyncServer>, mut r: Request, next: Next) -> Api<Response> {
     let d = verified(&s, r.headers())?;
     let path = r.uri().path();
     let review = path.ends_with("/studio/review")
         || path.ends_with("/taste/vote")
         || path.ends_with("/inspirations/ingest");
-    if !d.scopes.is_empty()
-        && r.method() != Method::GET
-        && !review
-        && (d.scopes.iter().any(|s| s == "review_only")
-            || !d
-                .scopes
-                .iter()
-                .any(|s| matches!(s.as_str(), "write" | "commands" | "all")))
-    {
+    if r.method() != Method::GET && !review && is_review_only_device(&d) {
         return Err(ApiError(
             StatusCode::FORBIDDEN,
-            "此设备没有暗房写入权限".into(),
+            "此设备仅限审片与发送新灵感，修改已有备注或远程修图需开启完整权限".into(),
         ));
     }
     r.extensions_mut().insert(d);
@@ -534,12 +534,14 @@ struct ReviewReq {
     entry_id: String,
     rating: Option<u8>,
     flag: Option<i8>,
+    #[serde(default, alias = "expected_revision")]
+    expected_revision: Option<u64>,
 }
 async fn studio_review(
     State(s): State<SyncServer>,
     Extension(d): Extension<Device>,
     Json(req): Json<ReviewReq>,
-) -> Api<Json<GalleryEntry>> {
+) -> Api<Response> {
     if req.entry_id.trim().is_empty() {
         return Err(ApiError::bad("entryId 不能为空"));
     }
@@ -548,10 +550,21 @@ async fn studio_review(
         device_id: d.id,
         rating: req.rating,
         flag: req.flag,
+        expected_revision: req.expected_revision,
         reviewed_at: now(),
         ..Default::default()
     };
-    Ok(Json(s.db(move |db| db.review_gallery(review)).await?))
+    match s.db(move |db| db.review_gallery_checked(review)).await? {
+        GalleryReviewResult::Updated(entry) => Ok((StatusCode::OK, Json(entry)).into_response()),
+        GalleryReviewResult::Conflict(latest) => Ok((
+            StatusCode::CONFLICT,
+            Json(json!({
+                "error": "电脑端已有更新的审片改动，已保留最新版本",
+                "latest": latest,
+            })),
+        )
+            .into_response()),
+    }
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]

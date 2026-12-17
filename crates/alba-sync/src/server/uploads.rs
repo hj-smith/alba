@@ -75,6 +75,10 @@ async fn form(mut data: Multipart) -> Api<(Vec<File>, Metadata)> {
 }
 
 pub(super) async fn ingest(State(s): State<SyncServer>, req: Request) -> Api<Json<Value>> {
+    let allow_update_existing = req
+        .extensions()
+        .get::<Device>()
+        .is_none_or(|d| !is_review_only_device(d));
     let permit = s
         .decode
         .clone()
@@ -127,7 +131,7 @@ pub(super) async fn ingest(State(s): State<SyncServer>, req: Request) -> Api<Jso
             let mut m = meta.clone();
             m.filename = m.filename.or(file.filename);
             let image = prepare(file.bytes, file.preview.as_deref())?;
-            let mut receipt = store.ingest(image, m)?;
+            let mut receipt = store.ingest_with_policy(image, m, allow_update_existing)?;
             // 有分析钩子才算真的排上了；没有就是延后，等电脑端接上再分析
             receipt.llm_analysis_deferred = receipt.llm_analysis_queued && !analyzer;
             receipt.llm_analysis_queued &= analyzer;

@@ -834,3 +834,136 @@ fn pending_identity_survives_50_51_100_101_and_restart() {
         }
     }
 }
+
+#[tokio::test]
+async fn r17_concurrent_review_conflict_and_review_only_dedup_preserves_metadata() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut pair = PairingStore::open(dir.path()).unwrap();
+    pair.set_enabled(true).unwrap();
+    let full_code = pair.create_code().unwrap();
+    let full = pair.exchange(&full_code.code, "iPhone-A", "ios").unwrap();
+    let db = Arc::new(FileSyncStore::open(dir.path()).unwrap());
+    db.publish_gallery(
+        GalleryEntry {
+            id: "dual-1".into(),
+            filename: "DSC_1001.jpg".into(),
+            finished_at: alba_sync::now(),
+            rating: 5,
+            flag: 1,
+            revision: 1,
+            ..Default::default()
+        },
+        None,
+    )
+    .unwrap();
+    let app = Running::start(SyncServer::new("Alba", pair, db.clone())).await;
+
+    // 签发第二台受限设备（review_only）
+    let ro_code = call(
+        app.post("/api/v1/pairing/code")
+            .json(&json!({"scopes":["review_only"]})),
+    )
+    .await;
+    let ro = call(
+        app.post("/api/device-pair/exchange")
+            .json(&json!({"code":ro_code["code"],"deviceName":"iPhone-B","platform":"ios"})),
+    )
+    .await;
+    let ro_token = ro["token"].as_str().unwrap();
+
+    // 1. 初始列表必须带 revision = 1
+    let recent = call(app.get("/api/gallery/recent").bearer_auth(&full.token)).await;
+    assert_eq!(recent[0]["revision"], 1);
+    assert_eq!(recent[0]["rating"], 5);
+    assert_eq!(recent[0]["flag"], 1);
+
+    // 2. 设备 A 将评分改为 2 星（仅提交 rating + expectedRevision=1）→ 200 且 revision 递增为 2
+    let upd_a = call(
+        app.post("/api/studio/review")
+            .bearer_auth(&full.token)
+            .json(&json!({"entryId":"dual-1","rating":2,"expectedRevision":1})),
+    )
+    .await;
+    assert_eq!(upd_a["rating"], 2);
+    assert_eq!(upd_a["flag"], 1);
+    assert_eq!(upd_a["revision"], 2);
+
+    // 3. 设备 B 仍持旧修订 expectedRevision=1 提交旧评分或新标记 → 必须返回 409 且不覆盖 2 星
+    let conflict_resp = app
+        .post("/api/studio/review")
+        .bearer_auth(ro_token)
+        .json(&json!({"entryId":"dual-1","rating":5,"flag":-1,"expectedRevision":1}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(conflict_resp.status().as_u16(), 409);
+    let conflict_body: Value = conflict_resp.json().await.unwrap();
+    assert_eq!(conflict_body["latest"]["rating"], 2);
+    assert_eq!(conflict_body["latest"]["flag"], 1);
+    assert_eq!(conflict_body["latest"]["revision"], 2);
+
+    // 4. 设备 B 刷新后仅发送改动的 flag=-1 与最新 expectedRevision=2 → 安全合并为 (2 星, flag=-1, rev=3)
+    let upd_b = call(
+        app.post("/api/studio/review")
+            .bearer_auth(ro_token)
+            .json(&json!({"entryId":"dual-1","flag":-1,"expectedRevision":2})),
+    )
+    .await;
+    assert_eq!(upd_b["rating"], 2);
+    assert_eq!(upd_b["flag"], -1);
+    assert_eq!(upd_b["revision"], 3);
+
+    // 5. 受限设备重复上传同一张灵感图不得覆盖已有备注、标签或偏好
+    let img_b64 = base64::engine::general_purpose::STANDARD.encode(photo(77, ImageFormat::Png));
+    let first = call(
+        app.post("/api/inspirations/ingest")
+            .bearer_auth(&full.token)
+            .json(&json!({
+                "image": img_b64,
+                "filename": "morning.png",
+                "note": "窗边晨光，暗部留细节",
+                "tags": ["晨光", "胶片"],
+                "sentiment": "like"
+            })),
+    )
+    .await;
+    assert_eq!(first["deduplicated"], false);
+    assert_eq!(first["note"], "窗边晨光，暗部留细节");
+
+    let dup = call(
+        app.post("/api/inspirations/ingest")
+            .bearer_auth(ro_token)
+            .json(&json!({
+                "image": img_b64,
+                "filename": "hijack.png",
+                "note": "R17 duplicate",
+                "tags": ["被覆盖"],
+                "sentiment": "dislike"
+            })),
+    )
+    .await;
+    assert_eq!(dup["deduplicated"], true);
+    assert_eq!(dup["id"], first["id"]);
+    assert_eq!(dup["note"], "窗边晨光，暗部留细节");
+    assert_eq!(dup["filename"], "morning.png");
+    assert_eq!(dup["tags"], json!(["晨光", "胶片"]));
+    assert_eq!(dup["sentiment"], "like");
+
+    // 受限设备上传一张全新灵感图仍然正常入库
+    let img2_b64 = base64::engine::general_purpose::STANDARD.encode(photo(78, ImageFormat::Png));
+    let brand_new = call(
+        app.post("/api/inspirations/ingest")
+            .bearer_auth(ro_token)
+            .json(&json!({
+                "image": img2_b64,
+                "filename": "fresh.png",
+                "note": "受限设备的新灵感",
+                "sentiment": "like"
+            })),
+    )
+    .await;
+    assert_eq!(brand_new["deduplicated"], false);
+    assert_eq!(brand_new["note"], "受限设备的新灵感");
+
+    app.close().await;
+}

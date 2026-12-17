@@ -44,7 +44,7 @@
 - **画布「所指即所得 Pin-to-AI」（`P` 键）+ AI 可回放修图故事线（Interactive Storyboard）**：在 60fps 画布落针标注半径与指令直达大模型；AI 调修步骤可 850ms 逐帧动态回放、按步开关、0–200% 缩放或任意步分叉。
 - **三态自适应工作台（`极简 Instant` / `专业 Pro` / `实验室 HyperLab`）**：新手 3 秒看真缩略图 6 流派光桌一键出大片；专业摄影师享全功能暗房与软打样；极客与 AI 玩家畅游 5 页签实验室、SVG 6 维个人美学 DNA 雷达图、多风格人格隔离与跨四端确定性 **`.alba-flow.json`** 动作工作流。
 - **全源大模型 & 25 工具原生 MCP（`alba-llm`, `alba-mcp`）**：直连本地网关（Magpie / llama-swap / Ollama / OneAPI）、官方云端 API 与本地订阅执行器（Claude / Codex / Antigravity / Pi），支持本机 **Codex CLI GPT 原生生图 + 原片 45–100 MP 细节超清融合**，并对外暴露 **25 个官方 `rmcp` MCP 工具**。
-- **Android / iPhone 随身暗房遥控器 & 沙发审片台（`alba-sync`, `apps/alba-mobile-nsh`, `apps/alba-mobile`）**：提供基于原生构建的 `apps/alba-mobile-nsh`（Android APK 与 iOS 原生工程）及 Expo 跨平台版；系统原生分享面板随手发图 → 电脑端自动反演调色配方；支持离线队列、沙发全屏打星/旗标审片与远程下发批量精修指令（移动端正式签名发布指引见 [docs/MOBILE_RELEASE_SIGNING.md](docs/MOBILE_RELEASE_SIGNING.md)）。
+- **Android / iPhone 随身暗房遥控器 & 沙发审片台（`alba-sync`, `apps/alba-ios`, `apps/alba-mobile-nsh`, `apps/alba-mobile`）**：提供纯 SwiftUI 原生 iPhone 版（`apps/alba-ios`，支持免 Mac 通过 `xtool` 构建与签名）、原生构建 Android / iOS 工程（`apps/alba-mobile-nsh`）及 Expo 跨平台版；手机随时收图入离线队列 → 电脑端自动反演调色配方；支持并发冲突保护的沙发全屏打星/旗标审片与远程下发批量精修指令（移动端正式签名发布指引见 [docs/MOBILE_RELEASE_SIGNING.md](docs/MOBILE_RELEASE_SIGNING.md)）。
 
 ---
 
@@ -71,6 +71,7 @@ L5  alba-mcp              官方 rmcp 原生 MCP Server（25 个全权限工具�
     alba-cli              全功能无头命令行工具（`alba`）
 L6  apps/alba-desktop     Tauri v2 原生桌面壳（零拷贝 WebGPU 画布 + .msi / -setup.exe 安装包）
     apps/ui               React 19 + TypeScript + Tailwind v4 + WebGPU 液态玻璃三态暗房界面
+    apps/alba-ios         iPhone 纯 SwiftUI 原生伴侣应用（Swift 6 + xtool，iOS 17+，Alba.ipa）
     apps/alba-mobile-nsh  Android + iPhone 原生手机伴侣应用（nsh.dev，含 iOS 原生共享扩展）
     apps/alba-mobile      Android + iPhone Expo React Native 手机伴侣应用
     apps/alba-onnx-worker 短命 GPU ONNX 子进程（Win32 Job Object，退出即 100% 归还显存）
@@ -136,8 +137,9 @@ alba sync-server --bind 0.0.0.0:8787 --pair --ai-analyzer
 cd apps/ui && pnpm install && pnpm build
 cd ../alba-desktop && ../ui/node_modules/.bin/tauri build
 
-# 构建原生 Android / iOS 手机伴侣（nsh.dev）或 Expo 跨平台版
-cd apps/alba-mobile-nsh && nsh check && nsh test && nsh build android
+# 构建原生 Android / iOS 手机伴侣（SwiftUI iPhone / nsh.dev / Expo 跨平台）
+cd apps/alba-ios && swift test && xtool dev build --configuration release --ipa
+cd ../alba-mobile-nsh && nsh check && nsh test && nsh build android
 cd ../alba-mobile && npm ci && npm run typecheck && npm test
 ```
 

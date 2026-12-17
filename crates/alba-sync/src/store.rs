@@ -225,6 +225,9 @@ pub struct GalleryEntry {
     pub rating: u8,
     /// `1` 留用，`0` 未标，`-1` 排除
     pub flag: i8,
+    /// 每次审片写入递增的修订号，用于双端并发乐观锁与防旧状态回写。
+    #[serde(default = "default_revision_one")]
+    pub revision: u64,
     #[serde(flatten)]
     pub extra: Extra,
 }
@@ -239,10 +242,19 @@ pub struct StudioReview {
     pub device_id: String,
     pub rating: Option<u8>,
     pub flag: Option<i8>,
+    #[serde(default, alias = "expected_revision")]
+    pub expected_revision: Option<u64>,
     #[serde(alias = "reviewed_at")]
     pub reviewed_at: String,
     #[serde(flatten)]
     pub extra: Extra,
+}
+
+/// 审片写入结果：正常更新或版本冲突（返回当前最新条目）。
+#[derive(Clone)]
+pub enum GalleryReviewResult {
+    Updated(GalleryEntry),
+    Conflict(GalleryEntry),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -345,6 +357,14 @@ pub struct AnalysisInput {
 /// 同步接口在 spawn_blocking 内执行，分析期间不持有存储锁。
 pub trait SyncStore: Send + Sync {
     fn ingest(&self, image: Prepared, meta: Metadata) -> Result<Receipt>;
+    fn ingest_with_policy(
+        &self,
+        image: Prepared,
+        meta: Metadata,
+        _allow_update_existing: bool,
+    ) -> Result<Receipt> {
+        self.ingest(image, meta)
+    }
     fn list(&self, filter: Filter) -> Result<Vec<Inspiration>>;
     fn thumb(&self, id: &str) -> Result<Vec<u8>>;
     fn change(&self, id: &str, change: Change) -> Result<Inspiration>;
@@ -362,6 +382,10 @@ pub trait SyncStore: Send + Sync {
     }
     fn review_gallery(&self, _review: StudioReview) -> Result<GalleryEntry> {
         Err(AlbaError::Unsupported("当前存储不支持沙发审片更新".into()))
+    }
+    fn review_gallery_checked(&self, review: StudioReview) -> Result<GalleryReviewResult> {
+        self.review_gallery(review)
+            .map(GalleryReviewResult::Updated)
     }
     fn enqueue_command(&self, _cmd: StudioCommand) -> Result<StudioCommand> {
         Err(AlbaError::Unsupported("当前存储不支持远程暗房指令".into()))
@@ -444,7 +468,14 @@ fn serialize_local_reviews<S: serde::Serializer>(
 }
 
 impl Index {
-    fn put_gallery(&mut self, entry: GalleryEntry) {
+    fn put_gallery(&mut self, mut entry: GalleryEntry) {
+        let prev_rev = self
+            .gallery
+            .iter()
+            .find(|e| e.id == entry.id)
+            .map(|e| e.revision)
+            .unwrap_or(0);
+        entry.revision = entry.revision.max(prev_rev).max(1);
         match &entry.raw_path {
             Some(p) => {
                 self.gallery_raw_paths.insert(entry.id.clone(), p.clone());
@@ -654,8 +685,26 @@ impl FileSyncStore {
 }
 impl SyncStore for FileSyncStore {
     fn ingest(&self, image: Prepared, meta: Metadata) -> Result<Receipt> {
+        self.ingest_with_policy(image, meta, true)
+    }
+    fn ingest_with_policy(
+        &self,
+        image: Prepared,
+        meta: Metadata,
+        allow_update_existing: bool,
+    ) -> Result<Receipt> {
         self.update(|db| {
             let existing = db.items.iter().position(|x| x.sha256 == image.sha256);
+            if let Some(i) = existing
+                && !allow_update_existing
+            {
+                return Ok(Receipt {
+                    item: db.items[i].clone(),
+                    deduplicated: true,
+                    llm_analysis_queued: false,
+                    llm_analysis_deferred: false,
+                });
+            }
             let item = if let Some(i) = existing {
                 &mut db.items[i]
             } else {
@@ -874,17 +923,36 @@ impl SyncStore for FileSyncStore {
         )
     }
     fn review_gallery(&self, review: StudioReview) -> Result<GalleryEntry> {
+        match self.review_gallery_checked(review)? {
+            GalleryReviewResult::Updated(entry) => Ok(entry),
+            GalleryReviewResult::Conflict(_) => Err(AlbaError::Invalid(
+                "成片审片修订号冲突，请刷新后重试".into(),
+            )),
+        }
+    }
+    fn review_gallery_checked(&self, review: StudioReview) -> Result<GalleryReviewResult> {
         self.update_review(|db| {
             let entry = db
                 .gallery
                 .iter_mut()
                 .find(|e| e.id == review.entry_id)
                 .ok_or_else(|| AlbaError::NotFound(format!("找不到成片：{}", review.entry_id)))?;
+            let current_rev = entry.revision.max(1);
+            entry.revision = current_rev;
+            if let Some(expected) = review.expected_revision
+                && expected != current_rev
+            {
+                return Ok(GalleryReviewResult::Conflict(entry.clone()));
+            }
+            let mutated = review.rating.is_some() || review.flag.is_some();
             if let Some(r) = review.rating {
                 entry.rating = r.min(5);
             }
             if let Some(f) = review.flag {
                 entry.flag = f.clamp(-1, 1);
+            }
+            if mutated {
+                entry.revision = current_rev.saturating_add(1);
             }
             entry.extra.insert(
                 "last_reviewed_at".into(),
@@ -895,7 +963,7 @@ impl SyncStore for FileSyncStore {
                 serde_json::json!(review.device_id),
             );
             let entry = entry.clone();
-            if review.rating.is_some() || review.flag.is_some() {
+            if mutated {
                 let rating = review.rating.map(|_| entry.rating);
                 let flag = review.flag.map(|_| entry.flag);
                 if let Some(p) = db
@@ -927,7 +995,7 @@ impl SyncStore for FileSyncStore {
                     });
                 }
             }
-            Ok(entry)
+            Ok(GalleryReviewResult::Updated(entry))
         })
     }
     fn enqueue_command(&self, mut cmd: StudioCommand) -> Result<StudioCommand> {

@@ -2478,6 +2478,7 @@ fn publish_export_to_gallery(
                 thumbnail_url: Some(format!("/api/gallery/{entry_id}/thumb")),
                 rating: 0,
                 flag: 0,
+                revision: 1,
                 extra,
             },
             Some(&thumb),
@@ -7106,6 +7107,7 @@ mod tests {
                     thumbnail_url: None,
                     rating: 0,
                     flag: 0,
+                    revision: 1,
                     extra: Default::default(),
                 },
                 None,
@@ -7118,6 +7120,7 @@ mod tests {
                     device_id: "phone".into(),
                     rating: Some(rating),
                     flag: None,
+                    expected_revision: None,
                     reviewed_at: alba_sync::now(),
                     extra: Default::default(),
                 })
@@ -7191,6 +7194,7 @@ mod tests {
                     thumbnail_url: None,
                     rating: 0,
                     flag: 0,
+                    revision: 1,
                     extra,
                 },
                 None,
@@ -7202,6 +7206,7 @@ mod tests {
                 device_id: "phone".into(),
                 rating: Some(5),
                 flag: None,
+                expected_revision: None,
                 reviewed_at: alba_sync::now(),
                 extra: Default::default(),
             })
@@ -7461,6 +7466,7 @@ mod tests {
                 thumbnail_url: None,
                 rating: 0,
                 flag: 0,
+                revision: 1,
                 extra,
             }
         };
@@ -7483,6 +7489,7 @@ mod tests {
                     device_id: "phone".into(),
                     rating: Some(5),
                     flag: None,
+                    expected_revision: None,
                     reviewed_at: alba_sync::now(),
                     extra: Default::default(),
                 })
